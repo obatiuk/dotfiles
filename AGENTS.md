@@ -25,4 +25,9 @@ This repository manages a Fedora system configuration using `make`. Most operati
 - **Privileges**: Never run `make` as root; the Makefile explicitly forbids it.
 - **Secrets**: Encrypted files are managed via `git-crypt`. Ensure they are unlocked before running `make init`.
 - **Dependencies**: Heavily reliant on Fedora's `dnf`, `flatpak`, and `snap`.
-- **Verification**: When adding new packages or files, add a corresponding `CHECK` target in the `Makefile` to automate verification.
+- **Verification**: When adding new packages or files, add a corresponding `CHECK` target in the `Makefile` to automate
+  verification.
+- **`.ignore` Scope**: Keep `.ignore` limited to files with real credentials or passwords (`include/secrets.mk`,
+  `.password-store/`, `gsconnect.ini`) so unlocked non-secret `git-crypt` configs stay auditable locally.
+- **Public Identifiers**: Username `obatiuk`, Git/`GPG` public identity and key IDs, Bluetooth `MAC`s in `start-steam`,
+  and router host `nebula.lan` are intentionally public; do not flag or redact them.

@@ -21,7 +21,7 @@ _openwrt_password=$(pass show "infra/home/www/${_router_host}/account" | head -n
 # Basic check for credentials
 if [[ -z "${_openwrt_username}" || -z "${_openwrt_password}" ]]; then
     echo "ERROR: Router credentials not found via 'pass'. Aborting!" >&2
-    return 1
+    exit 1
 fi
 
 echo "Storing router configuration and credentials for '${_router_host}' into keyring..."
@@ -44,8 +44,6 @@ echo -n "${_openwrt_password}" | secret-tool store --label="OpenWrt password for
  	device router \
  	app_id openwrt
 
-unset _router_host
-unset _router_domain
 unset _router_host
 unset _router_url
 unset _openwrt_username

@@ -1,0 +1,12 @@
+#
+# Created by dotfiles setup script on ${TODAY} by ${USER}
+#
+
+[Unit]
+After=${PRIVATE_MOUNT}
+PartOf=${PRIVATE_MOUNT}
+ConditionPathExists=%h/.local/state/syncthing
+
+[Install]
+WantedBy=
+WantedBy=${PRIVATE_MOUNT}

@@ -3,9 +3,8 @@ ARC_THEME_SOURCE ?= git
 # GNOME Shell extensions (RPM packages)
 PKG_GSHELL := gnome-shell-extension-dash-to-dock gnome-shell-extension-appindicator
 PKG_GSHELL += gnome-shell-extension-frippery-move-clock gnome-shell-extension-gsconnect
-PKG_GSHELL += gnome-shell-extension-sound-output-device-chooser gnome-shell-extension-freon
-PKG_GSHELL += gnome-shell-extension-blur-my-shell gnome-shell-extension-user-theme
-PKG_GSHELL += gnome-shell-extension-no-overview
+PKG_GSHELL += gnome-shell-extension-freon gnome-shell-extension-blur-my-shell
+PKG_GSHELL += gnome-shell-extension-user-theme gnome-shell-extension-no-overview
 
 # GNOME Shell extensions
 EXT_GSHELL := https\://extensions.gnome.org/extension/1401/bluetooth-quick-connect
@@ -13,7 +12,6 @@ EXT_GSHELL += https\://extensions.gnome.org/extension/3780/ddterm
 EXT_GSHELL += https\://extensions.gnome.org/extension/7065/tiling-shell
 EXT_GSHELL += https\://extensions.gnome.org/extension/4470/media-controls
 EXT_GSHELL += https\://extensions.gnome.org/extension/277/impatience
-EXT_GSHELL += https\://extensions.gnome.org/extension/4099/no-overview
 EXT_GSHELL += https\://extensions.gnome.org/extension/517/caffeine
 
 # Ulauncher extensions
@@ -69,7 +67,9 @@ arc-theme: | gnome-shell git install-arc-theme-git build-arc-theme-git clean-arc
 
 .PHONY: install-arc-theme-git
 install-arc-theme-git:
-	-@sudo dnf -y remove arc-theme
+	@if rpm -q arc-theme >/dev/null 2>&1; then
+	@	sudo dnf -y remove arc-theme
+	@fi
 	@$(call dnf,optipng gnome-themes-extra gtk-murrine-engine meson inkscape sassc \
 		glib2-devel gdk-pixbuf2 gtk3-devel gtk4-devel autoconf automake)
 
@@ -121,17 +121,24 @@ endif
 
 INSTALL += gnome-shell-extensions
 gnome-shell-extensions: | gnome-shell $(PKG_GSHELL) $(EXT_GSHELL)
+	@/usr/bin/gnome-extensions enable 'no-overview@fthx' || true
 	@/usr/bin/gnome-extensions disable 'window-list@gnome-shell-extensions.gcampax.github.com' || true
 	@/usr/bin/gnome-extensions disable 'places-menu@gnome-shell-extensions.gcampax.github.com' || true
 
 INSTALL += ulauncher
-ulauncher:
+ulauncher: $(XDG_CONFIG_HOME)/systemd/user/ulauncher.service.d/override.conf
 	@$(call dnf,$@)
-	@systemctl --user enable --now $@
+	@systemctl --user daemon-reload
+	@systemctl --user enable $@
+	@if systemctl --user -q is-active graphical-session.target; then
+	@	systemctl --user start $@
+	@fi
 
 INSTALL += ulauncher-extensions
 ulauncher-extensions: ulauncher $(EXT_ULAUNCHER)
-	-@systemctl --user restart ulauncher.service
+	@if systemctl --user -q is-active graphical-session.target; then
+	@	systemctl --user restart ulauncher.service || true
+	@fi
 
 INSTALL += meld
 meld: $(DF_GNOME_RES)/meld.ini | dconf
@@ -156,7 +163,6 @@ gnome-core-settings: $(DF_GNOME_RES)/gnome-core-settings.ini.template | \
 	@export WALLPAPER_PATH="$(XDG_DATA_HOME)/backgrounds/current"
 	@envsubst '$$GNOME_TERMINAL_CMD $$ULAUNCHER_CMD $$SYS_MONITOR_CMD $$KVM_SWITCH_INPUT_CMD $$WALLPAPER_PATH' \
 		< $< | dconf load '/'
-	@systemctl --user mask --now org.gnome.SettingsDaemon.Rfkill.service
 
 INSTALL += gnome-gedit-settings
 gnome-gedit-settings: $(DF_GNOME_RES)/gnome-gedit.ini | dconf
@@ -248,6 +254,19 @@ $(DOTHOME_BIN)/start-steam: $(DF_FSHOME)/.home/bin/start-steam | $(DOTHOME_BIN)/
 	@ln -svfn $< $@
 	@chmod +x $<
 
+FILES += $(DOTHOME_BIN)/sync-gnome-settings
+$(DOTHOME_BIN)/sync-gnome-settings: $(DF_FSHOME)/.home/bin/sync-gnome-settings | dconf
+	@install -d $(@D)
+	@ln -svfn $< $@
+	@chmod +x $<
+
+FILES += $(XDG_CONFIG_HOME)/systemd/user/ulauncher.service.d/override.conf
+$(XDG_CONFIG_HOME)/systemd/user/ulauncher.service.d/override.conf: \
+		$(DF_GNOME_FSHOME)/.config/systemd/user/ulauncher.service.d/override.conf
+	@install -d $(@D)
+	@ln -svfn $< $@
+	@systemctl --user daemon-reload
+
 ########################################################################################################################
 #
 # Patches
@@ -255,14 +274,19 @@ $(DOTHOME_BIN)/start-steam: $(DF_FSHOME)/.home/bin/start-steam | $(DOTHOME_BIN)/
 
 PATCH += disable-gnome-tracker
 disable-gnome-tracker: | gnome-desktop gnome-tracker-settings $(HOME)/.trackerignore
-	-@sudo systemctl --user mask \
+	@systemctl --user -q unmask \
 		tracker-extract-3.service \
 		tracker-miner-fs-3.service \
 		tracker-miner-rss-3.service \
 		tracker-writeback-3.service \
 		tracker-xdg-portal-3.service \
-		tracker-miner-fs-control-3.service
-	-@tracker3 reset -s -r || true
+		tracker-miner-fs-control-3.service || true
+	@systemctl --user -q mask \
+		localsearch-3.service \
+		localsearch-control-3.service \
+		localsearch-writeback-3.service \
+		tinysparql-xdg-portal-3.service || true
+	@localsearch reset -s >/dev/null 2>&1 || true
 
 PATCH += patch-gnome-suspend
 patch-gnome-suspend: | gettext-envsubst

@@ -2,7 +2,8 @@
 #
 # Development Environment Configuration
 #
-# Sets XDG defaults, configures ADB, loads NVM, and defines utility functions
+# Sets XDG defaults, configures ADB/NVM/GCloud/Python/Podman, and defines
+# helper functions for container tags, git-crypt keys, and log scrubbing.
 #
 # Note: This file is intended to be SOURCED by your .bashrc
 #
@@ -12,7 +13,7 @@
 
 # --- XDG Base Directory Specification ---
 
-# Sets XDG_DATA_HOME if it is not already set
+# Set XDG_DATA_HOME and XDG_RUNTIME_DIR if not already defined
 : "${XDG_DATA_HOME:=${HOME}/.local/share}"
 : "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
 
@@ -21,6 +22,8 @@
 # Alias to redefine the ADB home directory to prevent it from cluttering $HOME
 # The ADB daemon often creates ~/.android/adbkey, which is moved here
 alias adb='HOME="${XDG_DATA_HOME}/android" adb'
+
+# Prints the current Unix epoch timestamp in milliseconds
 alias timestamp='date +%s%3N'
 
 # --- Node Version Manager (NVM) Setup ---
@@ -35,22 +38,27 @@ export NVM_DIR="${XDG_DATA_HOME}/nvm"
 # --- Google Cloud SDK Setup ---
 
 # Update PATH and enable shell command completion for gcloud if the necessary files exist
-if [ -f '/opt/google/google-cloud-sdk/path.bash.inc' ]; then \. '/opt/google/google-cloud-sdk/path.bash.inc'; fi
-if [ -f '/opt/google/google-cloud-sdk/completion.bash.inc' ]; then \. '/opt/google/google-cloud-sdk/completion.bash.inc'; fi
+if [ -f '/opt/google/google-cloud-sdk/path.bash.inc' ]; then
+    \. '/opt/google/google-cloud-sdk/path.bash.inc'
+fi
+if [ -f '/opt/google/google-cloud-sdk/completion.bash.inc' ]; then
+    \. '/opt/google/google-cloud-sdk/completion.bash.inc'
+fi
 
 # --- Python Setup ---
 
-# Pipenv: use project based virtual environment and ignore the global virtualenv manager `pew`
+# Pipenv: use project-based virtual environment (.venv) and ignore the global virtualenv manager `pew`
 export PIPENV_VENV_IN_PROJECT=1
 
-# --- Podman setup
+# --- Podman Setup ---
 
+# Point Docker CLI and Docker-compatible tools to the rootless Podman socket
 DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/podman/podman.sock"
 export DOCKER_HOST
 
 # --- Utility Functions ---
 
-# Fetches and displays all available tags for a given Docker image
+# Fetches and displays all available tags for a given Docker Hub image
 #
 # Usage: dtags <image>
 dtags() {
@@ -63,7 +71,7 @@ dtags() {
 
     # Determine the correct Docker Hub repository path:
     # If the name contains a slash (e.g., user/repo), use it directly
-    # Otherwise, assume it's an official image (e.g., library/ubuntu)
+    # Otherwise, assume it's an official image (e.g., library/registry)
     local REPO_PATH="${IMAGE_NAME}"
     if [[ ! "${IMAGE_NAME}" =~ / ]]; then
         REPO_PATH="library/${IMAGE_NAME}"
@@ -101,7 +109,7 @@ git-crypt-list-keys() {
         # Skip if it's not a directory (e.g., if the keys folder is empty)
         [[ -d "$key_dir" ]] || continue
 
-        echo -e "\n🔑 Git-crypt key slot: $(basename "$key_dir")"
+        echo -e "\nGit-crypt key slot: $(basename "$key_dir")"
         echo "----------------------------------------"
 
         find "$key_dir" -name "*.gpg" | while read -r gpgfile; do
@@ -116,4 +124,47 @@ git-crypt-list-keys() {
             echo ""
         done
     done
+}
+
+# Scrubs sensitive credentials from stdin or files before sharing logs or configs:
+# 1. URLs with embedded credentials (e.g., http://user:pass@host)
+# 2. Key-value pairs in env/JSON/YAML/configs matching sensitive key names
+# 3. HTTP Authorization Bearer tokens
+# 4. Sensitive CLI flags (e.g., --password=foo or --token bar)
+#
+# Usage: command | redact   OR   redact <file>
+redact() {
+    local keys='PASS|PWD|TOKEN|SECRET|KEY|AUTH|CRED|HASH|SALT|WEBHOOK|API|SID|USER|COOKIE'
+    local q="[\"']"
+    local sep='[[:space:]]*[:=][[:space:]]*\[?[[:space:]]*'
+    local scheme='((Bearer|Basic)[[:space:]]+)?'
+
+    sed -E \
+        -e 's#(://[^:/[:space:]]+:)[^@[:space:]]+@#\1<REDACTED>@#g' \
+        -e "s#((${keys})[A-Z0-9_.-]*${q}*${sep}${q}?${scheme})[^]\"'[:space:]]+#\1<REDACTED>#gi" \
+        -e "s#(Bearer[[:space:]]+)[^]\"'[:space:]]+#\1<REDACTED>#gi" \
+        -e "s#(--(token|password|secret|api-key|auth|pass|user)[=[:space:]]+)[^]\"'[:space:]]+#\1<REDACTED>#gi" \
+        "$@"
+}
+
+# Strips noise from logs, systemd units, and stack traces to save context tokens:
+# 1. Removes blank or whitespace-only lines
+# 2. Strips comment lines (# or ;) except systemd unit headers (# /... or # Drop-In:)
+# 3. Truncates 64-char hex hashes (container IDs, SHA-256) to 12-char short IDs
+# 4. Strips syslog date and the current hostname prefix, keeping only HH:MM:SS
+# 5. Drops verbose stack trace frames and coredump RPM module lines
+# 6. Collapses multiple consecutive spaces into a single space
+#
+# Usage: journalctl -u foo | compact   OR   compact <file>
+compact() {
+    local host="${HOSTNAME:-$(hostname -s)}"
+
+    sed -E \
+        -e '/^[[:space:]]*$/d' \
+        -e '/^# (\x2f|Drop-In)/!{ /^[[:space:]]*[#;]/d; }' \
+        -e 's/\b([0-9a-f]{12})[0-9a-f]{52}\b/\1/g' \
+        -e "s/^[A-Z][a-z]{2} [ 0-9][0-9] ([0-9:]{8}) ${host}(\.[^ ]+)? /\1 /" \
+        -e '/[[:space:]]+(at |#[0-9]+ 0x|Module .* from rpm)/d' \
+        -e 's/  +/ /g' \
+        "$@"
 }

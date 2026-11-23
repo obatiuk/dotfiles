@@ -1,0 +1,10 @@
+# Universal ignore file for secrets across all directory levels
+
+# Password store (pass) - contains all stored passwords and secrets
+fsroot/home/obatiuk/.password-store/
+
+# Encrypted secrets makefile
+include/secrets.mk
+
+# Shell extensions with sensitive data
+**/gnome-shell-extension-gsconnect.ini

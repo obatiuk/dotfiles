@@ -114,7 +114,8 @@ fi
 echo "Storing restic credentials for '${_restic_repo_name}' into keyring..."
 
 # Note: Using printf "%s" instead of echo -n is safer for strings containing backslashes or starting with dashes
-if ! printf "%s" "${_restic_repository}" \vert{} secret-tool store --label="URL for '${_restic_repo_name}' restic repository" \
+if ! printf "%s" "${_restic_repository}" | secret-tool store \
+    --label="URL for '${_restic_repo_name}' restic repository" \
     repository "${_restic_repo_name}" \
     type url \
     service backup \
@@ -123,7 +124,8 @@ if ! printf "%s" "${_restic_repository}" \vert{} secret-tool store --label="URL 
     exit 1
 fi
 
-if ! printf "%s" "${_restic_password}" \vert{} secret-tool store --label="Password for '${_restic_repo_name}' restic repository" \
+if ! printf "%s" "${_restic_password}" | secret-tool store \
+    --label="Password for '${_restic_repo_name}' restic repository" \
     repository "${_restic_repo_name}" \
     type password \
     service backup \

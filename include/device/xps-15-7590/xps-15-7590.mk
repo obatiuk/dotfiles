@@ -13,25 +13,28 @@ PKG_RPM += grubby
 #
 
 # Dell Command | Configure tool
-FILE += /opt/dell/dcc/cctk
+FILES += /opt/dell/dcc/cctk
 /opt/dell/dcc/cctk: $(DF_DELL)/dist/cc.tar.gz | tar
 	@mkdir -p /tmp/cc
 	@tar -xf $< -C /tmp/cc
 	@sudo rpm -Uvh --force /tmp/cc/*.rpm
+	@sudo systemctl disable --now instsvcdrv.service
+	@sudo rm -f /etc/systemd/system/instsvcdrv.service
+	@sudo systemctl mask instsvcdrv.service
 	@rm -rf /tmp/cc
 	@sudo touch $@
 
 # Headphones are not automatically recognized by the system
-FILE += /etc/modprobe.d/dell.conf
+FILES += /etc/modprobe.d/dell.conf
 /etc/modprobe.d/dell.conf: $(DF_DELL_FSROOT)/etc/modprobe.d/dell.conf.template | gettext-envsubst
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
 
 # Disable bluetooth auto-suspend
-FILE += /etc/modprobe.d/btusb.conf
+FILES += /etc/modprobe.d/btusb.conf
 /etc/modprobe.d/btusb.conf: $(DF_DELL_FSROOT)/etc/modprobe.d/btusb.conf.template | gettext-envsubst
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
 
-FILE += /etc/sysctl.d/97-swappiness.conf
+FILES += /etc/sysctl.d/97-swappiness.conf
 /etc/sysctl.d/97-swappiness.conf: $(DF_DELL_FSROOT)/etc/sysctl.d/97-swappiness.conf.template | gettext-envsubst
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
 
@@ -48,12 +51,12 @@ fix-dell-deep-sleep: grubby
 # Remove redness from video stream
 .PHONY: fix-dell-camera
 fix-dell-camera:
-	@sudo dnf install v4l-utils
+	@$(call dnf,v4l-utils)
 	@v4l2-ctl -c saturation=42
 
 .PHONY: install-nvidia-drivers
 install-nvidia-drivers: /etc/yum.repos.d/rpmfusion-nonfree.repo akmods grubby
-	@sudo dnf -y install akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan nvidia-vaapi-driver libva-utils vdpauinfo
+	@sudo dnf -y install akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader libva-nvidia-driver libva-utils vdpauinfo
 	@sudo grubby --update-kernel=ALL --args='rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
 	@sudo akmods --force
 	@sudo dracut --force

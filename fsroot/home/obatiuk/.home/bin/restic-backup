@@ -59,7 +59,7 @@ function _notify {
 function _show_diff {
     echo "Displaying diff between the two most recent snapshots ..."
     # shellcheck disable=SC2046
-    ${RESTIC_COMMAND} diff $(restic snapshots ${RESTIC_ARGS_COMPARE} --json | jq -r '.[-2:][].id')
+    ${RESTIC_COMMAND} diff $(${RESTIC_COMMAND} snapshots ${RESTIC_ARGS_COMPARE} --json | jq -r '.[-2:][].id')
 }
 
 # Prunes the repository according to the forget policy.
@@ -89,9 +89,8 @@ function _check_network_online() {
 function _check_internet_online() {
 	_check_network_online
 	# Check that internet is online
-    _internet_status=$(mosquitto_sub ${MQTT_PUB_ARGS} -N -t "home/internet/primary/state" -C 1 -W 5 2>/dev/null || true)
-    echo "Obtained internet status: [${_internet_status}]"
-    if [ "${_internet_status}" != "online" ]; then
+	_modem_state=$(mosquitto_sub ${MQTT_PUB_ARGS} -N -t "home/internet/primary/state" -C 1 -W 5 2>/dev/null || true)
+	if ! jq -e '.wire_connected == true' <<< "${_modem_state}" > /dev/null 2>&1; then
     	_err "Primary internet is offline. Aborting!"
     	_notify "critical" "Primary internet connection is offline. Aborting!" > /dev/null || true
     	mosquitto_pub ${MQTT_PUB_ARGS} -r -t "${HASS_BACKUP_STATE_TOPIC}" -m "{\"state\" : \"Failure\"}" || true
@@ -105,6 +104,7 @@ command -v restic > /dev/null 2>&1 || { _err "'restic' command not found. Aborti
 command -v jq > /dev/null 2>&1 || { _err "'jq' command not found. Aborting!"; exit 1; }
 command -v notify-send > /dev/null 2>&1 || { _err "'notify-send' command not found. Aborting!"; exit 1; }
 command -v mosquitto_pub > /dev/null 2>&1 || { _err "'mosquitto_pub' command not found. Aborting!"; exit 1; }
+command -v mosquitto_sub > /dev/null 2>&1 || { _err "'mosquitto_sub' command not found. Aborting!"; exit 1; }
 command -v nm-online > /dev/null 2>&1 || { _err "'nm-online' command not found. Aborting!"; exit 1; }
 
 # --- Argument Parsing ---

@@ -43,7 +43,6 @@ export XDG_PICTURES_DIR ?= $(HOME)/Private/Pictures
 export NVM_DIR ?= $(XDG_DATA_HOME)/nvm
 export NOW := $(shell date +%Y-%m-%d_%H:%M:%S)
 export TODAY := $(shell date -I)
-export BACKUP_HOST := backup.lan
 
 MODEL := $(shell (if command -v hostnamectl > /dev/null 2>&1; \
 	then hostnamectl | grep 'Hardware Model:' | sed 's/^.*: //'; \
@@ -68,11 +67,13 @@ DOTHOME_OPT := $(abspath $(DOTHOME)/opt)
 DOTHOME_BACKUP := $(abspath $(DOTHOME)/backup)
 PASS_HOME := $(abspath $(HOME)/.password-store)
 PASS_EXT := $(abspath $(PASS_HOME)/.extensions)
+
 ULAUNCHER_EXT := $(XDG_DATA_HOME)/ulauncher/extensions
 VIVALDI_CONF := $(XDG_CONFIG_HOME)/vivaldi/CustomUIModifications
 BACKUP_CONF := $(DOTHOME_BACKUP)
 
 INSTALL =
+FILES =
 PATCH =
 UPDATE =
 CLEAN =
@@ -91,6 +92,11 @@ BACKUP =
 -include $(DF_GNOME)/GNOME.mk
 # Include secrets
 -include $(DF_INCLUDE)/secrets.mk
+
+$(foreach v,BACKUP_HOST STEP_CA_URL HOMELAB_ROOT_CA_SHA256 ROOT_CA_V2_ANCHOR PRIVATE_MOUNT \
+	HOME_WIFI_SSID HOME_WIFI_PASSKEY HOME_WIFI_CLONED_MAC,\
+	$(if $(strip $(value $v)),,$(error $v is not set)))
+export BACKUP_HOST PRIVATE_MOUNT HOME_WIFI_SSID HOME_WIFI_PASSKEY HOME_WIFI_CLONED_MAC
 
 ########################################################################################################################
 #
@@ -135,13 +141,13 @@ PKG_RPM += bash bash-completion screen progress pv tio dialog catimg wget2 bc uu
 PKG_RPM += fastfetch duf fd-find ydiff webp-pixbuf-loader feh nano htop btop fzf less httpie lynis cheat tldr golang
 PKG_RPM += policycoreutils-devel mdns-scan fping nmap iotop-c tcpdump avahi avahi-tools samba-client
 PKG_RPM += gnupg2 pinentry-tty pass-otp pass-audit curl jq libnotify libsecret pwgen
-PKG_RPM += gvfs-mtp 7zip-standalone unrar bsdtar cabextract tar odt2txt qrencode
+PKG_RPM += gvfs-mtp 7zip-standalone unrar bsdtar cabextract tar odt2txt qrencode moreutils
 PKG_RPM += glow micro bat mc git gh diffutils git-lfs git-extras git-credential-libsecret git-crypt lynx whois
 PKG_RPM += perl-Image-ExifTool calibre ebook-tools dos2unix graphviz jpegoptim ImageMagick
 PKG_RPM += java-latest-openjdk java-21-openjdk java-25-openjdk adoptium-temurin-java-repository
 PKG_RPM += python3 python3-pip python3-devel python3-virtualenv shfmt ShellCheck
 PKG_RPM += libreoffice-writer libreoffice-calc libreoffice-filters minder firefox xsensors ffmpeg
-PKG_RPM += xsane diff-pdf media-player-info steam-devices
+PKG_RPM += xsane diff-pdf media-player-info steam-devices kernel-modules-extra
 PKG_RPM += dracut-squash NetworkManager-config-connectivity-fedora
 PKG_RPM += clamav clamav-freshclam clamav-data
 PKG_RPM += restic rsync rclone
@@ -180,6 +186,7 @@ EXT_VSCODE += keesschollaart.vscode-home-assistant
 # IntelliJ extensions
 EXT_INTELLIJ := ru.adelf.idea.dotenv lermitage.intellij.battery.status Docker name.kropp.intellij.makefile
 EXT_INTELLIJ += com.jetbrains.plugins.ini4idea net.sjrx.intellij.plugins.systemdunitfiles com.intellij.ml.llm
+EXT_INTELLIJ += it.casaricci.hass.plugin
 
 # `micro` editor extensions
 EXT_MICRO += $(addprefix micro_,editorconfig fzf filemanager)
@@ -188,7 +195,7 @@ EXT_MICRO += $(addprefix micro_,editorconfig fzf filemanager)
 EXT_PASS := symlink.bash age.bash ln.bash file.bash update.bash tessen.bash meta.bash
 
 # Backup configuration names
-CONF_BACKUP := system home nebula
+CONF_BACKUP := system nebula home
 
 # Backup environment names
 ENV_BACKUP:= primary secondary cloud
@@ -267,7 +274,9 @@ network: /etc/NetworkManager/system-connections/wired-home.nmconnection \
 
 INSTALL += dnf-plugins
 dnf-plugins: $(EXT_DNF)
-	-@sudo dnf remove -y PackageKit-command-not-found >/dev/null 2>&1
+	@if rpm -q PackageKit-command-not-found >/dev/null 2>&1; then
+	@	sudo dnf remove -y PackageKit-command-not-found >/dev/null 2>&1
+	@fi
 
 INSTALL += dnf-settings
 dnf-settings: /etc/dnf/dnf.conf crudini
@@ -276,9 +285,11 @@ dnf-settings: /etc/dnf/dnf.conf crudini
 	@sudo crudini --ini-options=nospace --set $< main ip_resolve 4
 
 INSTALL += fedora-workstation-repositories
-fedora-workstation-repositories:
+fedora-workstation-repositories: | crudini
 	@$(call dnf,$@)
-	@sudo dnf config-manager setopt google-chrome.enabled=1
+	@if [ "$$(crudini --get /etc/yum.repos.d/google-chrome.repo google-chrome enabled 2>/dev/null)" != "1" ]; then
+	@	sudo dnf config-manager setopt google-chrome.enabled=1
+	@fi
 
 INSTALL += core
 core:
@@ -459,12 +470,12 @@ obsidian: | flatpak
 	#@flatpak install md.obsidian.Obsidian - disabled for now to keep current locked version
 
 INSTALL += steam
-steam: | flatpak steam-devices lsb_release /etc/yum.repos.d/rpmfusion-nonfree.repo
+steam: | flatpak steam-devices kernel-modules-extra lsb_release /etc/yum.repos.d/rpmfusion-nonfree.repo
 	@flatpak install -y --user flathub com.valvesoftware.Steam \
 		com.valvesoftware.Steam.CompatibilityTool.Proton \
 		com.valvesoftware.Steam.Utility.gamescope \
 		org.freedesktop.Platform.VulkanLayer.gamescope
-	@flatpak override --user --filesystem=/run/udev:ro com.valvesoftware.Steam
+	@flatpak override --user --filesystem=/run/udev:ro --device=all com.valvesoftware.Steam
 
 INSTALL += logrotate
 logrotate: /etc/logrotate.d/dnf
@@ -567,10 +578,12 @@ vlc:
 	@sudo dnf -y install @vlc vlc-plugin*
 
 INSTALL += syncthing
-syncthing: $(XDG_CONFIG_HOME)/systemd/user/syncthing.path
+syncthing: $(XDG_CONFIG_HOME)/systemd/user/syncthing.service.d/override.conf
 	@$(call dnf,$@)
-	@systemctl --user disable $@
-	@systemctl --user enable --now $(<F)
+	@systemctl --user -q enable $@
+	@if systemctl --user -q is-active "$(PRIVATE_MOUNT)"; then
+	@	systemctl --user start $@
+	@fi
 
 ########################################################################################################################
 #
@@ -694,8 +707,8 @@ $(DOTHOME_BIN)/dell-kvm-switch-input: $(DF_FSHOME)/.home/bin/dell-kvm-switch-inp
 	@chmod +x $<
 
 FILES += $(DOTHOME_BIN)/restic-backup
-$(DOTHOME_BIN)/restic-backup: $(DF_FSHOME)/.home/bin/restic-backup | restic jq mosquitto curl libsecret \
-	diffutils mosquitto libsecret $(BACKUP_CONF_FILES)
+$(DOTHOME_BIN)/restic-backup: $(DF_FSHOME)/.home/bin/restic-backup | restic jq mosquitto curl libnotify libsecret \
+	gettext-envsubst $(BACKUP_CONF_FILES)
 	@install -d $(@D)
 	@ln -svfn $< $@
 	@chmod +x $<
@@ -710,12 +723,6 @@ $(DOTHOME_BIN)/restic-stats: $(DF_FSHOME)/.home/bin/restic-stats | restic jq cur
 FILES += $(DOTHOME_BIN)/restic-check
 $(DOTHOME_BIN)/restic-check: $(DF_FSHOME)/.home/bin/restic-check | restic jq mosquitto libsecret \
 	$(BACKUP_CONF_FILES)
-	@install -d $(@D)
-	@ln -svfn $< $@
-	@chmod +x $<
-
-FILES += $(DOTHOME_BIN)/hass-retrieve-roomba-token
-$(DOTHOME_BIN)/hass-retrieve-roomba-token: $(DF_FSHOME)/.home/bin/hass-retrieve-roomba-token | docker pass
 	@install -d $(@D)
 	@ln -svfn $< $@
 	@chmod +x $<
@@ -1005,12 +1012,15 @@ $(NVM_DIR)/nvm.sh: | curl
 	@install -d $(NVM_DIR)
 	@PROFILE=/dev/null bash -c 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash'
 
-FILES += $(XDG_CONFIG_HOME)/systemd/user/syncthing.path
-$(XDG_CONFIG_HOME)/systemd/user/syncthing.path: $(DF_FSHOME)/.config/systemd/user/syncthing.path
-	@install -d $(@D)
-	@ln -svfn $< $@
-	@systemd-analyze verify $@
+FILES += $(XDG_CONFIG_HOME)/systemd/user/syncthing.service.d/override.conf
+$(XDG_CONFIG_HOME)/systemd/user/syncthing.service.d/override.conf: \
+	$(DF_FSHOME)/.config/systemd/user/syncthing.service.d/override.conf.template \
+	| gettext-envsubst
+	@envsubst '$$TODAY $$USER $$PRIVATE_MOUNT' < $< | install -m 644 -D /dev/stdin $@
 	@systemctl --user daemon-reload
+	@if systemctl --user -q is-enabled syncthing.service 2>/dev/null; then
+	@	systemctl --user -q reenable syncthing.service
+	@fi
 
 #
 # /usr
@@ -1066,7 +1076,7 @@ FILES += /etc/yum.repos.d/rpmfusion-nonfree.repo
 
 FILES += /etc/yum.repos.d/fedora-cisco-openh264.repo
 /etc/yum.repos.d/fedora-cisco-openh264.repo: | dnf-plugins
-	@sudo dnf config-manager --set-enabled fedora-cisco-openh264
+	@sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1
 
 FILES += /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:rockowitz\:ddcutil.repo
 /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:rockowitz\:ddcutil.repo:
@@ -1092,23 +1102,51 @@ FILES += /etc/udev/rules.d/60-streamdeck.rules
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
 	@sudo udevadm control --reload-rules && sudo udevadm trigger
 
+.PHONY: /etc/pki/akmods/certs/public_key.der
 FILES += /etc/pki/akmods/certs/public_key.der
 /etc/pki/akmods/certs/public_key.der: | akmods mokutil openssl
 	@# Safe to run multiple times. It will not recreate existing keys
-	@sudo kmodgenca -a
+	@sudo test -f $@ || sudo kmodgenca -a
 
+FILES += $(ROOT_CA_V2_ANCHOR)
+$(ROOT_CA_V2_ANCHOR): | curl openssl
+	@set -euo pipefail
+	@if ! openssl x509 -in "$@" -outform der 2>/dev/null | openssl dgst -sha256 | \
+		grep -Fq "$(HOMELAB_ROOT_CA_SHA256)"; then
+	@	_tmp="$$(mktemp)"
+	@	_cert="$$(mktemp)"
+	@	trap 'rm -f "$${_tmp}" "$${_cert}"' EXIT
+	@	curl -fsSLk --connect-timeout 5 "$(STEP_CA_URL)/roots.pem" -o "$${_tmp}"
+	@	openssl x509 -in "$${_tmp}" -out "$${_cert}"
+	@	openssl x509 -in "$${_cert}" -outform der | openssl dgst -sha256 | grep -Fq "$(HOMELAB_ROOT_CA_SHA256)"
+	@	sudo install -m 0644 -ZD "$${_cert}" "$@"
+	@	sudo update-ca-trust
+	@fi
+
+.PHONY: /etc/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules
 FILES += /etc/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules
 /etc/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules: \
-	$(DF_FSETC)/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules.template | gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	$(DF_FSETC)/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules.template | gettext-envsubst diffutils
+	@if ! envsubst '$$TODAY $$USER' < $< | sudo diff -q -I '^// Created by ' - $@ >/dev/null 2>&1; then
+	@	envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@fi
 
+.PHONY: /etc/polkit-1/rules.d/70-allow-usbguard.rules
 FILES += /etc/polkit-1/rules.d/70-allow-usbguard.rules
 /etc/polkit-1/rules.d/70-allow-usbguard.rules: $(DF_FSETC)/polkit-1/rules.d/70-allow-usbguard.rules.template \
-	| gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	| gettext-envsubst diffutils
+	@if ! envsubst '$$TODAY $$USER' < $< | sudo diff -q -I '^// Created by ' - $@ >/dev/null 2>&1; then
+	@	envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@fi
 
 FILES += /etc/udev/rules.d/71-sony-controllers.rules
 /etc/udev/rules.d/71-sony-controllers.rules: $(DF_FSETC)/udev/rules.d/71-sony-controllers.rules.template \
+	| gettext-envsubst
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@sudo udevadm control --reload-rules && sudo udevadm trigger
+
+FILES += /etc/udev/rules.d/71-gamesir-controllers.rules
+/etc/udev/rules.d/71-gamesir-controllers.rules: $(DF_FSETC)/udev/rules.d/71-gamesir-controllers.rules.template \
 	| gettext-envsubst
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
 	@sudo udevadm control --reload-rules && sudo udevadm trigger
@@ -1117,6 +1155,7 @@ FILES += /etc/logrotate.d/dnf
 /etc/logrotate.d/dnf: $(DF_FSETC)/logrotate.d/dnf.template | gettext-envsubst
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
 
+.PHONY: /etc/NetworkManager/system-connections/wired-home.nmconnection
 FILES += /etc/NetworkManager/system-connections/wired-home.nmconnection
 /etc/NetworkManager/system-connections/wired-home.nmconnection: \
 		$(DF_FSETC)/NetworkManager/system-connections/wired-home.nmconnection.template \
@@ -1138,13 +1177,14 @@ FILES += /etc/NetworkManager/system-connections/wired-home.nmconnection
 	@	fi
 	@fi
 
+.PHONY: /etc/NetworkManager/system-connections/wifi-home.nmconnection
 FILES += /etc/NetworkManager/system-connections/wifi-home.nmconnection
 /etc/NetworkManager/system-connections/wifi-home.nmconnection: \
 		$(DF_FSETC)/NetworkManager/system-connections/wifi-home.nmconnection.template \
 		| gettext-envsubst diffutils
 	@_conn="$(basename $(@F))"
-	@if HOME_WIFI_SSID='$(HOME_WIFI_SSID)' HOME_WIFI_PASSKEY='$(HOME_WIFI_PASSKEY)' \
-	    envsubst '$$HOME_WIFI_SSID $$HOME_WIFI_PASSKEY' < $< | sudo cmp -s - $@ 2>/dev/null; then
+	@if envsubst '$$HOME_WIFI_SSID $$HOME_WIFI_PASSKEY $$HOME_WIFI_CLONED_MAC' < $< \
+	    | sudo cmp -s - $@ 2>/dev/null; then
 	@	echo "No changes in $${_conn}. Skipping..."
 	@else
 	@	_was_active=false
@@ -1152,8 +1192,8 @@ FILES += /etc/NetworkManager/system-connections/wifi-home.nmconnection
 	@		_was_active=true
 	@	fi
 	@	sudo install -d -m 700 $(@D)
-	@	HOME_WIFI_SSID='$(HOME_WIFI_SSID)' HOME_WIFI_PASSKEY='$(HOME_WIFI_PASSKEY)' \
-		envsubst '$$HOME_WIFI_SSID $$HOME_WIFI_PASSKEY' < $< | sudo install -m 600 -ZD /dev/stdin $@
+	@	envsubst '$$HOME_WIFI_SSID $$HOME_WIFI_PASSKEY $$HOME_WIFI_CLONED_MAC' < $< \
+		| sudo install -m 600 -ZD /dev/stdin $@
 	@	echo "Detected changes in $${_conn}. Applying..."
 	@	sudo nmcli connection reload || true
 	@	if [ "$${_was_active}" = "true" ]; then
@@ -1161,6 +1201,7 @@ FILES += /etc/NetworkManager/system-connections/wifi-home.nmconnection
 	@	fi
 	@fi
 
+.PHONY: /etc/firewalld/zones/home-trusted.xml
 FILES += /etc/firewalld/zones/home-trusted.xml
 /etc/firewalld/zones/home-trusted.xml: $(DF_FSETC)/firewalld/zones/home-trusted.xml | diffutils
 	@if sudo cmp -s $< $@ 2>/dev/null; then
@@ -1265,7 +1306,7 @@ clean-dnf:
 	@sudo dnf clean all
 
 CLEAN += clean-packages
-clean-package: | dnf-plugins
+clean-packages: | dnf-plugins
 	@sudo dnf autoremove
 	@sudo remove-retired-packages
 
@@ -1292,7 +1333,7 @@ clean-snap: | snap
 #
 
 SETUP += setup-ecryptfs
-setup-private-home: ecryptfs-utils authselect
+setup-ecryptfs: ecryptfs-utils authselect
 	@ecryptfs-setup-private
 
 SETUP += setup-auth-keys
@@ -1387,6 +1428,18 @@ check-ecryptfs: | ecryptfs-utils
 	@	$(call log,$(INFO),"[SECURITY] eCryptfs Verify: OK")
 	@else
 	@	$(call log,$(WARN),"[SECURITY] eCryptfs Verify: WARN (Configuration issues found)")
+	@fi
+
+CHECK += check-root-ca
+check-root-ca: | curl openssl
+	@if openssl x509 -in "$(ROOT_CA_V2_ANCHOR)" -outform der 2>/dev/null | openssl dgst -sha256 | \
+		grep -Fq "$(HOMELAB_ROOT_CA_SHA256)" && \
+		openssl x509 -noout -checkend 7776000 -in "$(ROOT_CA_V2_ANCHOR)" >/dev/null 2>&1 && \
+		{ ! curl -fsSk --connect-timeout 2 "$(STEP_CA_URL)/health" >/dev/null 2>&1 || \
+		  curl -fsS --connect-timeout 3 -o /dev/null "$(STEP_CA_URL)/health"; }; then
+	@	$(call log,$(INFO),"[SECURITY] Root CA: OK")
+	@else
+	@	$(call log,$(ERR),"[SECURITY] Root CA: ERR (Untrusted, expiring, or hash mismatch)")
 	@fi
 
 # --- HARDWARE & STORAGE (High Priority)
@@ -1607,6 +1660,7 @@ start-backup-timers: $(XDG_CONFIG_HOME)/systemd/user/restic-backup@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-stats@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-check@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-backup-daily@.timer \
+	$(XDG_CONFIG_HOME)/systemd/user/restic-backup-monthly@.timer \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-check-monthly@.timer
 	@$(NEWLINE)# Start all daily backup timers
 	@$(foreach conf,home,\
@@ -1627,6 +1681,7 @@ stop-backup-timers: $(XDG_CONFIG_HOME)/systemd/user/restic-backup@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-stats@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-check@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-backup-daily@.timer \
+	$(XDG_CONFIG_HOME)/systemd/user/restic-backup-monthly@.timer \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-check-monthly@.timer
 	@$(NEWLINE)# Stop all daily backup timers
 	@$(foreach conf,home,\
@@ -1667,9 +1722,10 @@ backup: $(BACKUP) ## Backup everything
 
 all: install files patch update clean setup check backup ## install, check, update, patch packages and firmware; check and backup everything
 
-help: ## Display help
-	@awk 'BEGIN {FS = ":.*##"; printf "Usage:\033[36m\033[0m\n"} /^[a-zA-Z_-]+:.*?##/ \
-	{ printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' \
+help: ## Display this help message
+	@awk 'BEGIN {FS = ":.*##"; printf "Usage:\033[36m\033[0m\n"} \
+	/^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2 } \
+	/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' \
 	$(MAKEFILE_LIST)
 
 # Debug
@@ -1679,4 +1735,4 @@ printvars:
 			$(origin $v)),$(warning $v=$($v) ($(value $v)))))
 
 .PHONY: $(INSTALL) $(PATCH) $(UPDATE) $(CLEAN) $(SETUP) $(CHECK) $(BACKUP) \
-	files install patch update clean setup check backup all help printvars
+	init files install patch update clean setup check backup all help printvars

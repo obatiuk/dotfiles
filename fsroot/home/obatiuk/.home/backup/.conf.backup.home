@@ -8,9 +8,15 @@
 # --- Prerequisite Checks ---
 
 [ -f /etc/os-release ] || { echo "ERROR: '/etc/os-release' not found. Aborting!" >&2; return 1; }
-command -v diff > /dev/null 2>&1 || { echo "ERROR: 'diff' command not found. Aborting!" >&2; return 1; }
+command -v envsubst > /dev/null 2>&1 || { echo "ERROR: 'envsubst' command not found. Aborting!" >&2; return 1; }
 
 # --- Configuration Variables ---
+
+export HOME="${HOME%/}"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-${HOME}/.local/share}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-${HOME}/.local/state}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
 
 _host_name=$(hostname)
 _backup_folder="${HOME}"
@@ -23,13 +29,24 @@ _tag_os_name="$( ( . /etc/os-release && echo "${ID:-unknown}" ) | tr '[:upper:]'
 _tag_os_version="${_tag_os_name}:$( . /etc/os-release && echo "${VERSION_ID:-unknown}" )"
 _backup_tags="--tag ${_tag_home},${_tag_os_name},${_tag_os_version}"
 
+if [ -n "${RESTIC_BACKUP_EXTRA_TAGS:-}" ]; then
+    _backup_tags="${_backup_tags},${RESTIC_BACKUP_EXTRA_TAGS}"
+fi
+
 # --- Backup Scope Preview ---
 
-echo "Folder and files to be backed up in '${_backup_folder}' (excluding patterns in '${_backup_exclude_file}'):"
-
-echo -e "$(diff --ignore-matching-lines='^#' --left-column -B --suppress-common-lines --side-by-side -t \
-     <(find "${_backup_folder}" -maxdepth 1 2>/dev/null | sort) \
-     <(echo -e "$(eval "echo -e \"$(<"${_backup_exclude_file}")\"")" | sed -e '/^\s*#.*$/d' -e '/^\s*$/d' | sort))"
+echo "Top-level backup scope for '${_backup_folder}':"
+# shellcheck disable=SC2016
+_exclude_vars='$HOME $XDG_CONFIG_HOME $XDG_DATA_HOME $XDG_STATE_HOME $XDG_CACHE_HOME'
+_excludes="$(envsubst "${_exclude_vars}" < "${_backup_exclude_file}" \
+    | sed 's/#.*//; s/^[[:space:]]*//; s|[[:space:]]*/*$||; /^$/d')"
+while IFS= read -r _entry; do
+    if grep -Fixq -e "${_entry}" -e "${_entry##*/}" <<< "${_excludes}"; then
+        printf '  [-] %-24s (excluded)\n' "${_entry}"
+    else
+        printf '  [+] %s\n' "${_entry}"
+    fi
+done < <(find "${_backup_folder}" -mindepth 1 -maxdepth 1 2>/dev/null | sort)
 
 # --- Restic Command Arguments ---
 
@@ -67,3 +84,6 @@ unset _tag_keep
 unset _tag_os_name
 unset _tag_os_version
 unset _backup_tags
+unset _exclude_vars
+unset _excludes
+unset _entry

@@ -12,6 +12,7 @@ BLUETOOTH_DEVICES=(
     "FB:F2:2F:0A:33:93"     # Stadia Controller 1
     "EF:E3:D6:67:C3:6C"     # Stadia Controller 2
     "A0:FA:9C:69:2A:11"     # PS5 Dual Sense Controller
+    "C0:E2:C2:3A:B1:AA"     # GameSir Nova Lite Controller
 )
 
 # Restart audio service to ensure device stability

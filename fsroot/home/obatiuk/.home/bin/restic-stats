@@ -39,11 +39,9 @@ function _check_network_online() {
 function _check_internet_online() {
 	_check_network_online
 	# Check that internet is online
-    _internet_status=$(mosquitto_sub ${MQTT_PUB_ARGS} -N -t "home/internet/primary/state" -C 1 -W 5 2>/dev/null || true)
-    if [ "${_internet_status}" != "online" ]; then
+	_modem_state=$(mosquitto_sub ${MQTT_PUB_ARGS} -N -t "home/internet/primary/state" -C 1 -W 5 2>/dev/null || true)
+    if ! jq -e '.wire_connected == true' <<< "${_modem_state}" > /dev/null 2>&1; then
     	_err "Primary internet is offline. Aborting!"
-    	mosquitto_pub ${MQTT_PUB_ARGS} -r -t "${HASS_BACKUP_STATE_TOPIC}" -m "{\"state\" : \"Failure\"}" || true
-    	_notify "critical" "Primary internet connection is offline. Aborting!" > /dev/null || true
     	exit 1;
     fi
 }
@@ -53,6 +51,7 @@ function _check_internet_online() {
 command -v restic > /dev/null 2>&1 || { _err "'restic' command not found. Aborting!"; exit 1; }
 command -v jq > /dev/null 2>&1 || { _err "'jq' command not found. Aborting!"; exit 1; }
 command -v mosquitto_pub > /dev/null 2>&1 || { _err "'mosquitto_pub' command not found. Aborting!"; exit 1; }
+command -v mosquitto_sub > /dev/null 2>&1 || { _err "'mosquitto_sub' command not found. Aborting!"; exit 1; }
 command -v nm-online > /dev/null 2>&1 || { _err "'nm-online' command not found. Aborting!"; exit 1; }
 
 # --- Argument Parsing ---
@@ -161,9 +160,7 @@ mosquitto_pub ${MQTT_PUB_ARGS} -r -t "${HASS_BACKUP_NEXT_START_TOPIC}" -m "${_ne
 echo "Reporting '${REPO_PRETTY_NAME}' repository stats ..."
 
 # Execute Restic first and capture the payload to prevent Mosquitto connection timeouts
-_stats_payload=$(restic --no-lock stats --mode raw-data --json 2>/dev/null)
-
-if [ $? -eq 0 ] && [ -n "${_stats_payload}" ]; then
+if _stats_payload=$(restic --no-lock stats --mode raw-data --json 2>/dev/null) && [ -n "${_stats_payload}" ]; then
     mosquitto_pub ${MQTT_PUB_ARGS} -r -t "${HASS_REPO_STATS_TOPIC}" -m "${_stats_payload}"
 else
     _err "Failed to calculate repository stats or payload is empty."
