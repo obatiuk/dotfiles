@@ -33,6 +33,15 @@ fi
 
 # --- Backup Scope Preview ---
 
+_exclude_prefix=""
+_exclude_suffix=""
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    _exclude_prefix=$'\033[0;38;5;245m'
+    _exclude_suffix=$'\033[0m'
+elif [[ -n "${JOURNAL_STREAM:-}" ]] && [[ "$(stat -Lc '%d:%i' /dev/fd/3 2>/dev/null)" == "${JOURNAL_STREAM}" ]] 3>&1; then
+    _exclude_prefix="<7>"
+fi
+
 # shellcheck disable=SC2016
 _exclude_vars='$HOME'
 for _idx in "${!_backup_folders[@]}"; do
@@ -44,7 +53,7 @@ for _idx in "${!_backup_folders[@]}"; do
         | sed 's/#.*//; s/^[[:space:]]*//; s|[[:space:]]*/*$||; /^$/d')"
     while IFS= read -r _entry; do
         if grep -Fixq -e "${_entry}" -e "${_entry##*/}" <<< "${_excludes}"; then
-            printf '  [-] %-24s (excluded)\n' "${_entry}"
+            printf '%s  [-] %-24s (excluded)%s\n' "${_exclude_prefix}" "${_entry}" "${_exclude_suffix}"
         else
             printf '  [+] %s\n' "${_entry}"
         fi
@@ -97,4 +106,6 @@ unset _idx
 unset _exclude_vars
 unset _excludes
 unset _entry
+unset _exclude_prefix
+unset _exclude_suffix
 unset _preserve_env
