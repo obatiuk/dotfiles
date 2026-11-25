@@ -3,7 +3,7 @@
 [core]
 	autocrlf = input
 	pager = git-split-diffs --color | less -RFX
-	fsmonitor = true
+	fsmonitor = false
 	untrackedcache = true
 [push]
 	default = simple
