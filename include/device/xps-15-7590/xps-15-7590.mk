@@ -1,9 +1,17 @@
+# makefile-profile: host
 # DELL XPS 15 7590 model patches
 
 DF_DELL_MAKEFILE_NAME := $(abspath $(lastword $(MAKEFILE_LIST)))
 DF_DELL := $(abspath $(dir $(DF_DELL_MAKEFILE_NAME)))
 
 DF_DELL_FSROOT := $(DF_DELL)/fsroot
+
+########################################################################################################################
+#
+# Packages & Services
+#
+
+##@ Provisioning
 
 PKG_RPM += grubby
 
@@ -12,17 +20,9 @@ PKG_RPM += grubby
 # Files
 #
 
-# Dell Command | Configure tool
-FILES += /opt/dell/dcc/cctk
-/opt/dell/dcc/cctk: $(DF_DELL)/dist/cc.tar.gz | tar
-	@mkdir -p /tmp/cc
-	@tar -xf $< -C /tmp/cc
-	@sudo rpm -Uvh --force /tmp/cc/*.rpm
-	@sudo systemctl disable --now instsvcdrv.service
-	@sudo rm -f /etc/systemd/system/instsvcdrv.service
-	@sudo systemctl mask instsvcdrv.service
-	@rm -rf /tmp/cc
-	@sudo touch $@
+#
+# /etc
+#
 
 # Headphones are not automatically recognized by the system
 FILES += /etc/modprobe.d/dell.conf
@@ -37,6 +37,22 @@ FILES += /etc/modprobe.d/btusb.conf
 FILES += /etc/sysctl.d/97-swappiness.conf
 /etc/sysctl.d/97-swappiness.conf: $(DF_DELL_FSROOT)/etc/sysctl.d/97-swappiness.conf.template | gettext-envsubst
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+
+#
+# /opt
+#
+
+# Dell Command | Configure tool
+FILES += /opt/dell/dcc/cctk
+/opt/dell/dcc/cctk: $(DF_DELL)/dist/cc.tar.gz | tar
+	@mkdir -p /tmp/cc
+	@tar -xf $< -C /tmp/cc
+	@sudo rpm -Uvh --force /tmp/cc/*.rpm
+	@sudo systemctl disable --now instsvcdrv.service
+	@sudo rm -f /etc/systemd/system/instsvcdrv.service
+	@sudo systemctl mask instsvcdrv.service
+	@rm -rf /tmp/cc
+	@sudo touch $@
 
 ########################################################################################################################
 #

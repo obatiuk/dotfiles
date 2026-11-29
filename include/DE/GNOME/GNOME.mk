@@ -1,4 +1,18 @@
+# makefile-profile: host
 ARC_THEME_SOURCE ?= git
+
+DF_GNOME_FSROOT := $(DF_GNOME)/fsroot
+DF_GNOME_FSHOME := $(DF_GNOME_FSROOT)/home/obatiuk
+DF_GNOME_RES    := $(DF_GNOME)/resources
+
+COPR_THEMES_REPO := /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:dusansimic\:themes.repo
+
+########################################################################################################################
+#
+# Packages & Services
+#
+
+##@ Provisioning
 
 # GNOME Shell extensions (RPM packages)
 PKG_GSHELL := gnome-shell-extension-dash-to-dock gnome-shell-extension-appindicator
@@ -23,17 +37,6 @@ PKG_RPM += gnome-shell mutter gnome-terminal seahorse gnome-keyring pinentry-gno
 PKG_RPM += gparted baobab gimp gedit gedit-plugins gedit-plugin-editorconfig fedora-chromium-config-gnome
 PKG_RPM += gnome-browser-connector focus-timer gnome-clocks
 PKG_RPM += gnome-system-monitor adwaita-icon-theme adwaita-cursor-theme gtk-update-icon-cache
-
-DF_GNOME_FSROOT := $(DF_GNOME)/fsroot
-DF_GNOME_FSHOME := $(DF_GNOME_FSROOT)/home/obatiuk
-DF_GNOME_RES    := $(DF_GNOME)/resources
-
-COPR_THEMES_REPO := /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:dusansimic\:themes.repo
-
-########################################################################################################################
-#
-# GNOME Installation Customizations
-#
 
 INSTALL += gnome-desktop
 gnome-desktop:
@@ -100,24 +103,12 @@ build-arc-theme-git:
 	@	done
 	@fi
 
-UPDATE += update-arc-theme-git
-update-arc-theme-git: | git build-arc-theme-git clean-arc-theme-git
-
-CLEAN += clean-arc-theme-git
-clean-arc-theme-git:
-	@meson compile --clean -C $(DOTHOME_OPT)/arc-theme/build
-
 else
 INSTALL += arc-theme
 arc-theme:
 	@$(call dnf,arc-theme)
 	@rm -rf $(DOTHOME_OPT)/arc-theme $(XDG_DATA_HOME)/themes/Arc* $(HOME)/.themes/Arc*
 endif
-
-########################################################################################################################
-#
-# GNOME Settings & Extensions
-#
 
 INSTALL += gnome-shell-extensions
 gnome-shell-extensions: | gnome-shell $(PKG_GSHELL) $(EXT_GSHELL)
@@ -184,11 +175,7 @@ INSTALL += gnome-clocks-settings
 gnome-clocks-settings: $(DF_GNOME_RES)/gnome-clocks.ini | dconf
 	@dconf load '/' < $<
 
-########################################################################################################################
-#
-# Bulk Installers
-#
-
+# Bulk package and extension installers
 INSTALL += $(PKG_GSHELL)
 $(PKG_GSHELL): | gnome-desktop
 	@$(call dnf,$@)
@@ -302,6 +289,13 @@ patch-gnome-suspend: | gettext-envsubst
 # Updates
 #
 
+##@ Maintenance
+
+ifeq ($(ARC_THEME_SOURCE),git)
+UPDATE += update-arc-theme-git
+update-arc-theme-git: | git build-arc-theme-git clean-arc-theme-git
+endif
+
 UPDATE += update-gnome-extensions
 update-gnome-extensions:
 	@$(call log,$(INFO), "\\nScheduling GNOME extension auto-update ...\\n")
@@ -313,6 +307,19 @@ update-gnome-extensions:
 UPDATE += update-gnome-shell-extensions-bin
 update-gnome-shell-extensions-bin: $(DOTHOME_OPT)/install-gnome-extensions.git/install-gnome-extensions.sh | git
 	@git -C $(DOTHOME_OPT)/install-gnome-extensions.git pull
+
+########################################################################################################################
+#
+# Cleaning
+#
+
+##@ Maintenance
+
+ifeq ($(ARC_THEME_SOURCE),git)
+CLEAN += clean-arc-theme-git
+clean-arc-theme-git:
+	@meson compile --clean -C $(DOTHOME_OPT)/arc-theme/build
+endif
 
 ########################################################################################################################
 #

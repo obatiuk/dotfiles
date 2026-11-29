@@ -1,4 +1,5 @@
 #!/usr/bin/env make -f
+# makefile-profile: host
 .ONESHELL:
 .DEFAULT_GOAL := help
 .DELETE_ON_ERROR:
@@ -72,24 +73,39 @@ ULAUNCHER_EXT := $(XDG_DATA_HOME)/ulauncher/extensions
 VIVALDI_CONF := $(XDG_CONFIG_HOME)/vivaldi/CustomUIModifications
 BACKUP_CONF := $(DOTHOME_BACKUP)
 
+COPR_BETTER_FONTS_REPO := /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:hyperreal\:better_fonts.repo
+COPR_DDCUTIL_REPO := /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:rockowitz\:ddcutil.repo
+
+# Backup configuration names
+CONF_BACKUP := system nebula home
+
+# Backup environment names
+ENV_BACKUP:= primary secondary cloud
+
+# Vivaldi configuration files
+FILES_VIVALDI := $(shell find $(DF_VIVALDI_CONF) -type f -print)
+
+# Backup configuration files
+FILES_BACKUP_CONF := $(shell find $(DF_BACKUP_CONF) -type f -print)
+
+VIVALDI_CONF_FILES := $(patsubst $(DF_VIVALDI_CONF)/%,$(VIVALDI_CONF)/%,$(FILES_VIVALDI))
+BACKUP_CONF_FILES := $(patsubst $(DF_BACKUP_CONF)/%,$(BACKUP_CONF)/%,$(FILES_BACKUP_CONF))
+
+# Editors
+EDITORS := /usr/bin/vi /usr/bin/nano /usr/bin/micro
+
+DOCKER_CMD := podman
+
 INSTALL =
 FILES =
 PATCH =
+SETUP =
+BACKUP =
 UPDATE =
 CLEAN =
-SETUP =
 CHECK =
-BACKUP =
+PKG_RPM =
 
-########################################################################################################################
-#
-# Includes
-#
-
-# Include model-specific patches
--include $(DF_DEVICE)/$(MODEL)/$(MODEL).mk
-# Include desktop environment configuration
--include $(DF_GNOME)/GNOME.mk
 # Include secrets
 -include $(DF_INCLUDE)/secrets.mk
 
@@ -128,8 +144,20 @@ endef
 
 ########################################################################################################################
 #
-# Packages
+# Includes
 #
+
+# Include model-specific patches
+-include $(DF_DEVICE)/$(MODEL)/$(MODEL).mk
+# Include desktop environment configuration
+-include $(DF_GNOME)/GNOME.mk
+
+########################################################################################################################
+#
+# Packages & Services
+#
+
+##@ Provisioning
 
 # All RPM packages that do not require manual installation steps
 PKG_RPM += rpm deltarpm dnf5 dnf-utils rpmconf pam-u2f pamu2fcfg audit plymouth-system-theme NetworkManager
@@ -193,32 +221,7 @@ EXT_MICRO += $(addprefix micro_,editorconfig fzf filemanager)
 
 # pass extensions
 EXT_PASS := symlink.bash age.bash ln.bash file.bash update.bash tessen.bash meta.bash
-
-# Backup configuration names
-CONF_BACKUP := system nebula home
-
-# Backup environment names
-ENV_BACKUP:= primary secondary cloud
-
-# Vivaldi configuration files
-FILES_VIVALDI := $(shell find $(DF_VIVALDI_CONF) -type f -print)
-
-# Backup configuration files
-FILES_BACKUP_CONF := $(shell find $(DF_BACKUP_CONF) -type f -print)
-
-VIVALDI_CONF_FILES := $(patsubst $(DF_VIVALDI_CONF)/%,$(VIVALDI_CONF)/%,$(FILES_VIVALDI))
 EXT_PASS_FILES := $(addprefix $(PASS_EXT)/,$(EXT_PASS))
-BACKUP_CONF_FILES := $(patsubst $(DF_BACKUP_CONF)/%,$(BACKUP_CONF)/%,$(FILES_BACKUP_CONF))
-
-# Editors
-EDITORS := /usr/bin/vi /usr/bin/nano /usr/bin/micro
-
-DOCKER_CMD := podman
-
-########################################################################################################################
-#
-# Package installation customizations
-#
 
 INSTALL += firewalld
 firewalld:
@@ -316,7 +319,7 @@ fonts-nerd: | curl bsdtar
 	@fc-cache -fv
 
 INSTALL += fonts-better
-fonts-better: /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:hyperreal\:better_fonts.repo
+fonts-better: $(COPR_BETTER_FONTS_REPO)
 	@dnf download --releasever=42 --destdir=/tmp mozilla-fira-fonts-common mozilla-fira-mono-fonts mozilla-fira-sans-fonts
 	@sudo rpm -ivh /tmp/mozilla-fira-fonts-common*.rpm /tmp/mozilla-fira-mono-fonts*.rpm /tmp/mozilla-fira-sans-fonts*.rpm
 	@rm -f /tmp/mozilla*.rpm
@@ -424,7 +427,7 @@ code: snapd
 	@sudo snap install $@ --classic
 
 INSTALL += ddcutil
-ddcutil: /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:rockowitz\:ddcutil.repo
+ddcutil: $(COPR_DDCUTIL_REPO)
 	@$(call dnf,$@)
 
 INSTALL += plymouth
@@ -489,13 +492,6 @@ browserpass-bin: git make coreutils golang
 	@sudo make -C $(DOTHOME_OPT)/browserpass-native.git install
 	@make -C $(DOTHOME_OPT)/browserpass-native.git hosts-chrome-user hosts-firefox-user hosts-vivaldi-user \
 		policies-chrome-user policies-vivaldi-user
-
-CLEAN += clean-browserpass
-clean-browserpass: | make
-	@make -C $(DOTHOME_OPT)/browserpass-native.git clean
-
-UPDATE += update-browserpass
-update-browserpass: browserpass-bin
 
 INSTALL += browserpass
 browserpass: | pass pass-extensions $(PASS_HOME)/.browserpass.json browserpass-bin clean-browserpass
@@ -585,11 +581,16 @@ syncthing: $(XDG_CONFIG_HOME)/systemd/user/syncthing.service.d/override.conf
 	@	systemctl --user start $@
 	@fi
 
-########################################################################################################################
-#
-# Bulk installation rules
-#
+.PHONY: dnf-upgrade
+dnf-upgrade: dnf-plugins dnf-settings
+	@sudo dnf -y upgrade --refresh
 
+# Speed up the initial run by installing all RPM packages in one go
+.PHONY: install-all-rpm-packages
+install-all-rpm-packages: dnf-upgrade
+	@sudo dnf -y install $(PKG_RPM) $(EXT_DNF) $(PKG_FONT)
+
+# Bulk package and extension installers
 INSTALL += $(EXT_DNF)
 $(EXT_DNF):
 	@$(call dnf,$@)
@@ -632,6 +633,200 @@ $(EXT_MICRO): | micro fzf
 #
 # Files
 #
+
+#
+# /etc
+#
+
+FILES += $(COPR_BETTER_FONTS_REPO)
+$(COPR_BETTER_FONTS_REPO):
+	@sudo dnf copr enable -y hyperreal/better_fonts
+	@# Delete previously used copr repository (if available)
+	@sudo dnf copr remove -y chriscowleyunix/better_fonts || true
+	@sudo dnf copr remove -y gombosg/better_fonts || true
+
+FILES += /etc/yum.repos.d/docker-ce.repo
+/etc/yum.repos.d/docker-ce.repo: | dnf-plugins
+	@sudo dnf config-manager addrepo --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo
+
+FILES += /etc/yum.repos.d/google-chrome.repo
+/etc/yum.repos.d/google-chrome.repo: | fedora-workstation-repositories
+
+FILES += /etc/yum.repos.d/vivaldi-fedora.repo
+/etc/yum.repos.d/vivaldi-fedora.repo: | dnf-plugins
+	@sudo dnf config-manager addrepo --from-repofile=https://repo.vivaldi.com/stable/vivaldi-fedora.repo
+
+FILES += /etc/yum.repos.d/opera.repo
+/etc/yum.repos.d/opera.repo: $(DF_FSETC)/yum.repos.d/opera.repo.template | gettext-envsubst
+	-@sudo rpm --import https://rpm.opera.com/rpmrepo.key
+	@sudo install -d $(@D)
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+
+FILES += /etc/yum.repos.d/keybase.repo
+/etc/yum.repos.d/keybase.repo: $(DF_FSETC)/yum.repos.d/keybase.repo.template | gettext-envsubst
+	@sudo install -d $(@D)
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+
+FILES += /etc/yum.repos.d/rpmfusion-free.repo
+/etc/yum.repos.d/rpmfusion-free.repo:
+	@$(call dnf,\
+		https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(shell rpm -E %fedora).noarch.rpm)
+
+FILES += /etc/yum.repos.d/rpmfusion-nonfree.repo
+/etc/yum.repos.d/rpmfusion-nonfree.repo:
+	@$(call dnf,\
+		https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(shell rpm -E %fedora).noarch.rpm)
+
+FILES += /etc/yum.repos.d/fedora-cisco-openh264.repo
+/etc/yum.repos.d/fedora-cisco-openh264.repo: | dnf-plugins
+	@sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1
+
+FILES += $(COPR_DDCUTIL_REPO)
+$(COPR_DDCUTIL_REPO):
+	@sudo dnf copr enable -y rockowitz/ddcutil
+
+FILES += /etc/NetworkManager/conf.d/00-randomize-mac.conf
+/etc/NetworkManager/conf.d/00-randomize-mac.conf: $(DF_FSETC)/NetworkManager/conf.d/00-randomize-mac.conf.template \
+	| gettext-envsubst NetworkManager
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@sudo systemctl restart NetworkManager
+
+FILES += /etc/systemd/logind.conf.d/power.conf
+/etc/systemd/logind.conf.d/power.conf: $(DF_FSETC)/systemd/logind.conf.d/power.conf.template | gettext-envsubst
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+
+FILES += /etc/systemd/resolved.conf.d/dnssec.conf
+/etc/systemd/resolved.conf.d/dnssec.conf: $(DF_FSETC)/systemd/resolved.conf.d/dnssec.conf.template | gettext-envsubst
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@sudo systemctl restart systemd-resolved
+
+# Potential fix for mouse lag (e.g., disabling autosuspend for the Dell Universal Receiver)
+FILES += /etc/udev/rules.d/50-usb-power-save.rules
+/etc/udev/rules.d/50-usb-power-save.rules: $(DF_FSETC)/udev/rules.d/50-usb-power-save.rules.template | gettext-envsubst
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@sudo udevadm control --reload-rules && sudo udevadm trigger
+
+FILES += /etc/udev/rules.d/60-streamdeck.rules
+/etc/udev/rules.d/60-streamdeck.rules: $(DF_FSETC)/udev/rules.d/60-streamdeck.rules.template | gettext-envsubst
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@sudo udevadm control --reload-rules && sudo udevadm trigger
+
+FILES += /etc/pki/akmods/certs/public_key.der
+/etc/pki/akmods/certs/public_key.der: | akmods mokutil openssl
+	@# Safe to run multiple times. It will not recreate existing keys
+	@sudo test -f $@ || sudo kmodgenca -a
+
+FILES += $(ROOT_CA_V2_ANCHOR)
+$(ROOT_CA_V2_ANCHOR): | curl openssl
+	@set -euo pipefail
+	@if ! openssl x509 -in "$@" -outform der 2>/dev/null | openssl dgst -sha256 | \
+		grep -Fq "$(HOMELAB_ROOT_CA_SHA256)"; then
+	@	_tmp="$$(mktemp)"
+	@	_cert="$$(mktemp)"
+	@	trap 'rm -f "$${_tmp}" "$${_cert}"' EXIT
+	@	curl -fsSLk --connect-timeout 5 "$(STEP_CA_URL)/roots.pem" -o "$${_tmp}"
+	@	openssl x509 -in "$${_tmp}" -out "$${_cert}"
+	@	openssl x509 -in "$${_cert}" -outform der | openssl dgst -sha256 | grep -Fq "$(HOMELAB_ROOT_CA_SHA256)"
+	@	sudo install -m 0644 -ZD "$${_cert}" "$@"
+	@	sudo update-ca-trust
+	@fi
+
+FILES += /etc/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules
+/etc/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules: \
+	$(DF_FSETC)/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules.template | gettext-envsubst diffutils
+	@if ! envsubst '$$TODAY $$USER' < $< | sudo diff -q -I '^// Created by ' - $@ >/dev/null 2>&1; then
+	@	envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@fi
+
+FILES += /etc/polkit-1/rules.d/70-allow-usbguard.rules
+/etc/polkit-1/rules.d/70-allow-usbguard.rules: $(DF_FSETC)/polkit-1/rules.d/70-allow-usbguard.rules.template \
+	| gettext-envsubst diffutils
+	@if ! envsubst '$$TODAY $$USER' < $< | sudo diff -q -I '^// Created by ' - $@ >/dev/null 2>&1; then
+	@	envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@fi
+
+FILES += /etc/udev/rules.d/71-sony-controllers.rules
+/etc/udev/rules.d/71-sony-controllers.rules: $(DF_FSETC)/udev/rules.d/71-sony-controllers.rules.template \
+	| gettext-envsubst
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@sudo udevadm control --reload-rules && sudo udevadm trigger
+
+FILES += /etc/udev/rules.d/71-gamesir-controllers.rules
+/etc/udev/rules.d/71-gamesir-controllers.rules: $(DF_FSETC)/udev/rules.d/71-gamesir-controllers.rules.template \
+	| gettext-envsubst
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+	@sudo udevadm control --reload-rules && sudo udevadm trigger
+
+FILES += /etc/logrotate.d/dnf
+/etc/logrotate.d/dnf: $(DF_FSETC)/logrotate.d/dnf.template | gettext-envsubst
+	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
+
+FILES += /etc/NetworkManager/system-connections/wired-home.nmconnection
+/etc/NetworkManager/system-connections/wired-home.nmconnection: \
+		$(DF_FSETC)/NetworkManager/system-connections/wired-home.nmconnection.template \
+		| diffutils
+	@_conn="$(basename $(@F))"
+	@if sudo cmp -s $< $@ 2>/dev/null; then
+	@	echo "No changes in $${_conn}. Skipping..."
+	@else
+	@	_was_active=false
+	@	if nmcli -t -f NAME,STATE connection show --active | grep -q "^$${_conn}:activated"; then
+	@		_was_active=true
+	@	fi
+	@	sudo install -d -m 700 $(@D)
+	@	sudo install -m 600 -ZD $< $@
+	@	echo "Detected changes in $${_conn}. Applying..."
+	@	sudo nmcli connection reload || true
+	@	if [ "$${_was_active}" = "true" ]; then
+	@		sudo nmcli connection up "$${_conn}" || true
+	@	fi
+	@fi
+
+FILES += /etc/NetworkManager/system-connections/wifi-home.nmconnection
+/etc/NetworkManager/system-connections/wifi-home.nmconnection: \
+		$(DF_FSETC)/NetworkManager/system-connections/wifi-home.nmconnection.template \
+		| gettext-envsubst diffutils
+	@_conn="$(basename $(@F))"
+	@if envsubst '$$HOME_WIFI_SSID $$HOME_WIFI_PASSKEY $$HOME_WIFI_CLONED_MAC' < $< \
+	    | sudo cmp -s - $@ 2>/dev/null; then
+	@	echo "No changes in $${_conn}. Skipping..."
+	@else
+	@	_was_active=false
+	@	if nmcli -t -f NAME,STATE connection show --active | grep -q "^$${_conn}:activated"; then
+	@		_was_active=true
+	@	fi
+	@	sudo install -d -m 700 $(@D)
+	@	envsubst '$$HOME_WIFI_SSID $$HOME_WIFI_PASSKEY $$HOME_WIFI_CLONED_MAC' < $< \
+		| sudo install -m 600 -ZD /dev/stdin $@
+	@	echo "Detected changes in $${_conn}. Applying..."
+	@	sudo nmcli connection reload || true
+	@	if [ "$${_was_active}" = "true" ]; then
+	@		sudo nmcli connection up "$${_conn}" || true
+	@	fi
+	@fi
+
+FILES += /etc/firewalld/zones/home-trusted.xml
+/etc/firewalld/zones/home-trusted.xml: $(DF_FSETC)/firewalld/zones/home-trusted.xml | diffutils
+	@if sudo cmp -s $< $@ 2>/dev/null; then
+	@	echo "No changes in $(@F). Skipping..."
+	@else
+	@	sudo install -d -m 750 $(@D)
+	@	sudo install -m 644 -ZD $< $@
+	@	echo "Detected changes in $(@F). Applying..."
+	@	sudo firewall-cmd --reload
+	@fi
+
+FILES += /etc/dracut.conf.d/99-space-savings.conf
+/etc/dracut.conf.d/99-space-savings.conf: $(DF_FSETC)/dracut.conf.d/99-space-savings.conf | dracut-squash
+	@if ! sudo cmp -s $< $@; then
+	@	echo "Updating dracut configuration..."
+	@	sudo install -d -m 755 $(@D)
+	@	sudo install -m 644 -ZD $< $@
+	@	echo "Rebuilding initramfs for the active kernel (this takes a minute)..."
+	@	sudo dracut --force
+	@else
+	@	echo "Dracut configuration is already up to date."
+	@fi
 
 #
 # /home
@@ -1031,200 +1226,6 @@ FILES += /usr/local/bin/pass-gen
 	@$(call clone,pass-gen.git)
 	@sudo make -C $(DOTHOME_OPT)/pass-gen.git install
 
-#
-#  /etc
-#
-
-FILES += /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:hyperreal\:better_fonts.repo
-/etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:hyperreal\:better_fonts.repo:
-	@sudo dnf copr enable -y hyperreal/better_fonts
-	@# Delete previously used copr repository (if available)
-	@sudo dnf copr remove -y chriscowleyunix/better_fonts || true
-	@sudo dnf copr remove -y gombosg/better_fonts || true
-
-FILES += /etc/yum.repos.d/docker-ce.repo
-/etc/yum.repos.d/docker-ce.repo: | dnf-plugins
-	@sudo dnf config-manager addrepo --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo
-
-FILES += /etc/yum.repos.d/google-chrome.repo
-/etc/yum.repos.d/google-chrome.repo: | fedora-workstation-repositories
-
-FILES += /etc/yum.repos.d/vivaldi-fedora.repo
-/etc/yum.repos.d/vivaldi-fedora.repo: | dnf-plugins
-	@sudo dnf config-manager addrepo --from-repofile=https://repo.vivaldi.com/stable/vivaldi-fedora.repo
-
-FILES += /etc/yum.repos.d/opera.repo
-/etc/yum.repos.d/opera.repo: $(DF_FSETC)/yum.repos.d/opera.repo.template | gettext-envsubst
-	-@sudo rpm --import https://rpm.opera.com/rpmrepo.key
-	@sudo install -d $(@D)
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-
-FILES += /etc/yum.repos.d/keybase.repo
-/etc/yum.repos.d/keybase.repo: $(DF_FSETC)/yum.repos.d/keybase.repo.template | gettext-envsubst
-	@sudo install -d $(@D)
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-
-FILES += /etc/yum.repos.d/rpmfusion-free.repo
-/etc/yum.repos.d/rpmfusion-free.repo:
-	@$(call dnf,\
-		https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(shell rpm -E %fedora).noarch.rpm)
-
-FILES += /etc/yum.repos.d/rpmfusion-nonfree.repo
-/etc/yum.repos.d/rpmfusion-nonfree.repo:
-	@$(call dnf,\
-		https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(shell rpm -E %fedora).noarch.rpm)
-
-FILES += /etc/yum.repos.d/fedora-cisco-openh264.repo
-/etc/yum.repos.d/fedora-cisco-openh264.repo: | dnf-plugins
-	@sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1
-
-FILES += /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:rockowitz\:ddcutil.repo
-/etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:rockowitz\:ddcutil.repo:
-	@sudo dnf copr enable -y rockowitz/ddcutil
-
-FILES += /etc/NetworkManager/conf.d/00-randomize-mac.conf
-/etc/NetworkManager/conf.d/00-randomize-mac.conf: $(DF_FSETC)/NetworkManager/conf.d/00-randomize-mac.conf.template \
-	| gettext-envsubst NetworkManager
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-	@sudo systemctl restart NetworkManager
-
-FILES += /etc/systemd/logind.conf.d/power.conf
-/etc/systemd/logind.conf.d/power.conf: $(DF_FSETC)/systemd/logind.conf.d/power.conf.template | gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-
-FILES += /etc/systemd/resolved.conf.d/dnssec.conf
-/etc/systemd/resolved.conf.d/dnssec.conf: $(DF_FSETC)/systemd/resolved.conf.d/dnssec.conf.template | gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-	@sudo systemctl restart systemd-resolved
-
-FILES += /etc/udev/rules.d/60-streamdeck.rules
-/etc/udev/rules.d/60-streamdeck.rules: $(DF_FSETC)/udev/rules.d/60-streamdeck.rules.template | gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-	@sudo udevadm control --reload-rules && sudo udevadm trigger
-
-.PHONY: /etc/pki/akmods/certs/public_key.der
-FILES += /etc/pki/akmods/certs/public_key.der
-/etc/pki/akmods/certs/public_key.der: | akmods mokutil openssl
-	@# Safe to run multiple times. It will not recreate existing keys
-	@sudo test -f $@ || sudo kmodgenca -a
-
-FILES += $(ROOT_CA_V2_ANCHOR)
-$(ROOT_CA_V2_ANCHOR): | curl openssl
-	@set -euo pipefail
-	@if ! openssl x509 -in "$@" -outform der 2>/dev/null | openssl dgst -sha256 | \
-		grep -Fq "$(HOMELAB_ROOT_CA_SHA256)"; then
-	@	_tmp="$$(mktemp)"
-	@	_cert="$$(mktemp)"
-	@	trap 'rm -f "$${_tmp}" "$${_cert}"' EXIT
-	@	curl -fsSLk --connect-timeout 5 "$(STEP_CA_URL)/roots.pem" -o "$${_tmp}"
-	@	openssl x509 -in "$${_tmp}" -out "$${_cert}"
-	@	openssl x509 -in "$${_cert}" -outform der | openssl dgst -sha256 | grep -Fq "$(HOMELAB_ROOT_CA_SHA256)"
-	@	sudo install -m 0644 -ZD "$${_cert}" "$@"
-	@	sudo update-ca-trust
-	@fi
-
-.PHONY: /etc/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules
-FILES += /etc/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules
-/etc/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules: \
-	$(DF_FSETC)/polkit-1/rules.d/10-admin-auth-ignore-inhibit.rules.template | gettext-envsubst diffutils
-	@if ! envsubst '$$TODAY $$USER' < $< | sudo diff -q -I '^// Created by ' - $@ >/dev/null 2>&1; then
-	@	envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-	@fi
-
-.PHONY: /etc/polkit-1/rules.d/70-allow-usbguard.rules
-FILES += /etc/polkit-1/rules.d/70-allow-usbguard.rules
-/etc/polkit-1/rules.d/70-allow-usbguard.rules: $(DF_FSETC)/polkit-1/rules.d/70-allow-usbguard.rules.template \
-	| gettext-envsubst diffutils
-	@if ! envsubst '$$TODAY $$USER' < $< | sudo diff -q -I '^// Created by ' - $@ >/dev/null 2>&1; then
-	@	envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-	@fi
-
-FILES += /etc/udev/rules.d/71-sony-controllers.rules
-/etc/udev/rules.d/71-sony-controllers.rules: $(DF_FSETC)/udev/rules.d/71-sony-controllers.rules.template \
-	| gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-	@sudo udevadm control --reload-rules && sudo udevadm trigger
-
-FILES += /etc/udev/rules.d/71-gamesir-controllers.rules
-/etc/udev/rules.d/71-gamesir-controllers.rules: $(DF_FSETC)/udev/rules.d/71-gamesir-controllers.rules.template \
-	| gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-	@sudo udevadm control --reload-rules && sudo udevadm trigger
-
-FILES += /etc/logrotate.d/dnf
-/etc/logrotate.d/dnf: $(DF_FSETC)/logrotate.d/dnf.template | gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-
-.PHONY: /etc/NetworkManager/system-connections/wired-home.nmconnection
-FILES += /etc/NetworkManager/system-connections/wired-home.nmconnection
-/etc/NetworkManager/system-connections/wired-home.nmconnection: \
-		$(DF_FSETC)/NetworkManager/system-connections/wired-home.nmconnection.template \
-		| diffutils
-	@_conn="$(basename $(@F))"
-	@if sudo cmp -s $< $@ 2>/dev/null; then
-	@	echo "No changes in $${_conn}. Skipping..."
-	@else
-	@	_was_active=false
-	@	if nmcli -t -f NAME,STATE connection show --active | grep -q "^$${_conn}:activated"; then
-	@		_was_active=true
-	@	fi
-	@	sudo install -d -m 700 $(@D)
-	@	sudo install -m 600 -ZD $< $@
-	@	echo "Detected changes in $${_conn}. Applying..."
-	@	sudo nmcli connection reload || true
-	@	if [ "$${_was_active}" = "true" ]; then
-	@		sudo nmcli connection up "$${_conn}" || true
-	@	fi
-	@fi
-
-.PHONY: /etc/NetworkManager/system-connections/wifi-home.nmconnection
-FILES += /etc/NetworkManager/system-connections/wifi-home.nmconnection
-/etc/NetworkManager/system-connections/wifi-home.nmconnection: \
-		$(DF_FSETC)/NetworkManager/system-connections/wifi-home.nmconnection.template \
-		| gettext-envsubst diffutils
-	@_conn="$(basename $(@F))"
-	@if envsubst '$$HOME_WIFI_SSID $$HOME_WIFI_PASSKEY $$HOME_WIFI_CLONED_MAC' < $< \
-	    | sudo cmp -s - $@ 2>/dev/null; then
-	@	echo "No changes in $${_conn}. Skipping..."
-	@else
-	@	_was_active=false
-	@	if nmcli -t -f NAME,STATE connection show --active | grep -q "^$${_conn}:activated"; then
-	@		_was_active=true
-	@	fi
-	@	sudo install -d -m 700 $(@D)
-	@	envsubst '$$HOME_WIFI_SSID $$HOME_WIFI_PASSKEY $$HOME_WIFI_CLONED_MAC' < $< \
-		| sudo install -m 600 -ZD /dev/stdin $@
-	@	echo "Detected changes in $${_conn}. Applying..."
-	@	sudo nmcli connection reload || true
-	@	if [ "$${_was_active}" = "true" ]; then
-	@		sudo nmcli connection up "$${_conn}" || true
-	@	fi
-	@fi
-
-.PHONY: /etc/firewalld/zones/home-trusted.xml
-FILES += /etc/firewalld/zones/home-trusted.xml
-/etc/firewalld/zones/home-trusted.xml: $(DF_FSETC)/firewalld/zones/home-trusted.xml | diffutils
-	@if sudo cmp -s $< $@ 2>/dev/null; then
-	@	echo "No changes in $(@F). Skipping..."
-	@else
-	@	sudo install -d -m 750 $(@D)
-	@	sudo install -m 644 -ZD $< $@
-	@	echo "Detected changes in $(@F). Applying..."
-	@	sudo firewall-cmd --reload
-	@fi
-
-FILES += /etc/dracut.conf.d/99-space-savings.conf
-/etc/dracut.conf.d/99-space-savings.conf: $(DF_FSETC)/dracut.conf.d/99-space-savings.conf | dracut-squash
-	@if ! sudo cmp -s $< $@; then
-	@	echo "Updating dracut configuration..."
-	@	sudo install -d -m 755 $(@D)
-	@	sudo install -m 644 -ZD $< $@
-	@	echo "Rebuilding initramfs for the active kernel (this takes a minute)..."
-	@	sudo dracut --force
-	@else
-	@	echo "Dracut configuration is already up to date."
-	@fi
-
 ########################################################################################################################
 #
 # Patches
@@ -1241,16 +1242,99 @@ PATCH += patch-local-rtc
 patch-local-rtc:
 	@if [ "$$(timedatectl show -p LocalRTC --value)" == "yes" ]; then timedatectl set-local-rtc 0 --adjust-system-clock; fi
 
-# Potential fix for mouse lag (e.g., disabling autosuspend for the Dell Universal Receiver)
-PATCH += /etc/udev/rules.d/50-usb-power-save.rules
-/etc/udev/rules.d/50-usb-power-save.rules: $(DF_FSETC)/udev/rules.d/50-usb-power-save.rules.template | gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-	@sudo udevadm control --reload-rules && sudo udevadm trigger
+########################################################################################################################
+#
+# Setup
+#
+
+##@ Provisioning
+
+SETUP += setup-ecryptfs
+setup-ecryptfs: ecryptfs-utils authselect
+	@ecryptfs-setup-private
+
+SETUP += setup-auth-keys
+setup-auth-keys: pam-u2f pamu2fcfg authselect
+	@# TODO: add implementation
+	@# Fix for the journal warning:
+	@# "Permissions 0664 for '/home/user/.config/Yubico/u2f_keys' are too open. Please change the file mode bits to
+	@# 0644 or more restrictive. This may become an error in the future!"
+	@chmod 0644 $(HOME)/.config/Yubico/u2f_keys
+
+SETUP += setup-mok-keys
+setup-mok-keys: /etc/pki/akmods/certs/public_key.der
+	@if [[ "$$(sudo mokutil --test-key $< 2>&1)" =~ "is not enrolled" ]]; then
+	@	sudo mokutil --import $<
+	@	sudo mokutil --list-new
+	@	sudo akmods --force
+	@	$(call log,$(WARN),"Warning: You must restart ASAP to run MOK manager")
+	@fi
+
+SETUP += setup-usbguard
+setup-usbguard: | usbguard usbguard-notifier usbguard-dbus
+	@sudo sh -c 'usbguard generate-policy > /etc/usbguard/rules.conf'
+	@sudo chmod 600 /etc/usbguard/rules.conf
+	@sudo systemctl enable --now usbguard.service
+	@sudo systemctl enable --now usbguard-dbus.service
+	@systemctl --user enable --now usbguard-notifier.service
+
+# Initial setup to detect which sensors can be reported
+SETUP += setup-lm-sensors
+setup-lm-sensors: /etc/sysconfig/lm_sensors
+
+/etc/sysconfig/lm_sensors: | lm_sensors
+	@sudo sensors-detect
+
+########################################################################################################################
+#
+# Backups
+#
+
+##@ Maintenance
+
+define restic-backup-rule-set
+# Target called by a systemd service to execute a backup using the specific backup configuration and restic environment
+.PHONY: backup-restic-$(1)-$(2)-no-deps
+backup-restic-$(1)-$(2)-no-deps:
+	@$(DOTHOME_BIN)/restic-backup --conf-file "$(DOTHOME_BACKUP)/.conf.backup.$(1)" --env-file "$(DOTHOME_BACKUP)/.env.restic.$(2)"
+
+# Target called by a systemd service to generate a stats report for the specific restic environment
+.PHONY: stats-restic-$(1)-$(2)-no-deps
+stats-restic-$(1)-$(2)-no-deps:
+	@$(DOTHOME_BIN)/restic-stats --backup-conf-name "$(1)" --env-file "$(DOTHOME_BACKUP)/.env.restic.$(2)"
+
+BACKUP += backup-$(1)-$(2)
+backup-$(1)-$(2): $(DOTHOME_BACKUP)/.conf.backup.$(1) $(DOTHOME_BACKUP)/.env.restic.$(2) $(DOTHOME_BIN)/restic-backup $(DOTHOME_BIN)/restic-stats backup-restic-$(1)-$(2)-no-deps
+endef
+
+# Generate dynamic backup rules for every pair of backup config and environment (e.g. <conf>-<env>)
+$(foreach config, $(CONF_BACKUP),\
+ 	$(foreach env, $(ENV_BACKUP),\
+ 		$(eval $(call restic-backup-rule-set,$(config),$(env)))))
+
+define restic-check-rule-set
+# Target called by a systemd service to generate state report for the specific environment
+.PHONY: check-restic-$(1)-no-deps
+check-restic-$(1)-no-deps:
+	@$(DOTHOME_BIN)/restic-check --env-file "$(DOTHOME_BACKUP)/.env.restic.$(1)"
+
+check-restic-$(1): $(DOTHOME_BIN)/restic-check check-restic-$(1)-no-deps
+endef
+
+# Generate dynamic check rules for each restic environment
+$(foreach env, $(ENV_BACKUP),\
+	$(eval $(call restic-check-rule-set,$(env))))
+
+BACKUP += backup-pass
+backup-pass: git pass pass-extensions
+	@pass git push -u origin master
 
 ########################################################################################################################
 #
 # Updates
 #
+
+##@ Maintenance
 
 .PHONY: do-update-dnf
 do-update-dnf: check-release-eol
@@ -1289,6 +1373,9 @@ update-micro-plugins: micro
 	@$(foreach plugin,$(EXT_MICRO),$$(command -v $^) -plugin update $(subst micro_,,$(plugin));)$(NEWLINE)
 	@$(call log,$(INFO),"[UPDATE  ] Micro Plugins: Complete")
 
+UPDATE += update-browserpass
+update-browserpass: browserpass-bin
+
 UPDATE += update-firmware
 update-firmware: | fwupd
 	@$(call log,$(INFO),"[UPDATE  ] Firmware: Running...")
@@ -1300,6 +1387,8 @@ update-firmware: | fwupd
 #
 # Cleaning
 #
+
+##@ Maintenance
 
 CLEAN += clean-dnf
 clean-dnf:
@@ -1327,51 +1416,20 @@ CLEAN += clean-snap
 clean-snap: | snap
 	-@LANG=C snap list --all | awk '/disabled/{print $$1" --revision "$$3}' | xargs -rn3 sudo snap remove
 
-########################################################################################################################
-#
-# Setup rules
-#
-
-SETUP += setup-ecryptfs
-setup-ecryptfs: ecryptfs-utils authselect
-	@ecryptfs-setup-private
-
-SETUP += setup-auth-keys
-setup-auth-keys: pam-u2f pamu2fcfg authselect
-	@# TODO: add implementation
-	@# Fix for the journal warning:
-	@# "Permissions 0664 for '/home/user/.config/Yubico/u2f_keys' are too open. Please change the file mode bits to
-	@# 0644 or more restrictive. This may become an error in the future!"
-	@chmod 0644 $(HOME)/.config/Yubico/u2f_keys
-
-SETUP += setup-mok-keys
-setup-mok-keys: /etc/pki/akmods/certs/public_key.der
-	@if [[ "$$(sudo mokutil --test-key $< 2>&1)" =~ "is not enrolled" ]]; then
-	@	sudo mokutil --import $<
-	@	sudo mokutil --list-new
-	@	sudo akmods --force
-	@	$(call log,$(WARN),"Warning: You must restart ASAP to run MOK manager")
-	@fi
-
-SETUP += setup-usbguard
-setup-usbguard: | usbguard usbguard-notifier usbguard-dbus
-	@sudo sh -c 'usbguard generate-policy > /etc/usbguard/rules.conf'
-	@sudo chmod 600 /etc/usbguard/rules.conf
-	@sudo systemctl enable --now usbguard.service
-	@sudo systemctl enable --now usbguard-dbus.service
-	@systemctl --user enable --now usbguard-notifier.service
-
-# Initial setup to detect which sensors can be reported
-SETUP += /etc/sysconfig/lm_sensors
-/etc/sysconfig/lm_sensors: | lm_sensors
-	@sudo sensors-detect
+CLEAN += clean-browserpass
+clean-browserpass: | make
+	@make -C $(DOTHOME_OPT)/browserpass-native.git clean
 
 ########################################################################################################################
 #
-# Verification rules (Ordered by Priority: Security > Hardware > System > Packages)
+# Verification
 #
 
-# --- SECURITY & OS
+##@ Verification
+
+# Ordered by priority: Security -> Hardware -> System -> Packages
+
+# Security and OS
 
 CHECK += check-release-eol
 check-release-eol: /etc/os-release
@@ -1442,7 +1500,7 @@ check-root-ca: | curl openssl
 	@	$(call log,$(ERR),"[SECURITY] Root CA: ERR (Untrusted, expiring, or hash mismatch)")
 	@fi
 
-# --- HARDWARE & STORAGE (High Priority)
+# Hardware and storage (high priority)
 
 CHECK += check-disks-health
 check-disks-health: | jq smartmontools
@@ -1493,7 +1551,7 @@ check-docker-disk-usage: | docker
 	@	$(call log,$(WARN),"[HARDWARE] Docker Disk: WARN (Unable to query engine)")
 	@fi
 
-# --- SYSTEM STATE
+# System state
 
 CHECK += check-journal
 check-journal:
@@ -1511,7 +1569,7 @@ check-dnf-needs-restarting:
 	@	$(call log,$(WARN),"[SYSTEM  ] Service Restarts: WARN (Services or kernel need a restart)")
 	@fi
 
-# --- PACKAGE MAINTENANCE
+# Package maintenance
 
 CHECK += check-missing-packages
 check-missing-packages:
@@ -1559,101 +1617,10 @@ check-sys-configs: | rpm
 
 ########################################################################################################################
 #
-# Backup rules
+# Lifecycle
 #
 
-define restic-backup-rule-set
-# Target called by a systemd service to execute a backup using the specific backup configuration and restic environment
-.PHONY: backup-restic-$(1)-$(2)-no-deps
-backup-restic-$(1)-$(2)-no-deps:
-	@$(DOTHOME_BIN)/restic-backup --conf-file "$(DOTHOME_BACKUP)/.conf.backup.$(1)" --env-file "$(DOTHOME_BACKUP)/.env.restic.$(2)"
-
-# Target called by a systemd service to generate a stats report for the specific restic environment
-.PHONY: stats-restic-$(1)-$(2)-no-deps
-stats-restic-$(1)-$(2)-no-deps:
-	@$(DOTHOME_BIN)/restic-stats --backup-conf-name "$(1)" --env-file "$(DOTHOME_BACKUP)/.env.restic.$(2)"
-
-BACKUP += backup-$(1)-$(2)
-backup-$(1)-$(2): $(DOTHOME_BACKUP)/.conf.backup.$(1) $(DOTHOME_BACKUP)/.env.restic.$(2) $(DOTHOME_BIN)/restic-backup $(DOTHOME_BIN)/restic-stats backup-restic-$(1)-$(2)-no-deps
-endef
-
-# Generate dynamic backup rules for every pair of backup config and environment (e.g. <conf>-<env>)
-$(foreach config, $(CONF_BACKUP),\
- 	$(foreach env, $(ENV_BACKUP),\
- 		$(eval $(call restic-backup-rule-set,$(config),$(env)))))
-
-define restic-check-rule-set
-# Target called by a systemd service to generate state report for the specific environment
-.PHONY: check-restic-$(1)-no-deps
-check-restic-$(1)-no-deps:
-	@$(DOTHOME_BIN)/restic-check --env-file "$(DOTHOME_BACKUP)/.env.restic.$(1)"
-
-check-restic-$(1): $(DOTHOME_BIN)/restic-check check-restic-$(1)-no-deps
-endef
-
-# Generate dynamic check rules for each restic environment
-$(foreach env, $(ENV_BACKUP),\
-	$(eval $(call restic-check-rule-set,$(env))))
-
-BACKUP += backup-pass
-backup-pass: git pass pass-extensions
-	@pass git push -u origin master
-
-########################################################################################################################
-#
-# Aliases & Utilities
-#
-
-.PHONY: snap
-snap: snapd
-
-.PHONY: vscode
-vscode: code $(EXT_VSCODE)
-
-.PHONY: ecryptfs
-ecryptfs: ecryptfs-utils
-
-.PHONY: diff
-diff: diffutils ydiff git-split-diffs
-
-.PHONY: intellij
-intellij: intellij-idea-community $(EXT_INTELLIJ)
-
-.PHONY: geoclue
-geoclue: geoclue2
-
-.PHONY: streamcontroller
-streamcontroller: com.core447.StreamController
-
-.PHONY: backup-home
-backup-home: backup-home-primary backup-home-secondary backup-home-cloud
-
-.PHONY: backup-router
-backup-router: backup-nebula-primary backup-nebula-secondary backup-nebula-cloud
-
-.PHONY: backup-system
-backup-system: backup-system-primary backup-system-secondary backup-system-cloud
-
-.PHONY: wget
-wget: wget2
-
-.PHONY: dnf
-dnf: dnf5
-
-.PHONY: nvm
-nvm: $(NVM_DIR)/nvm.sh
-
-.PHONY: nodejs
-nodejs: nodejs-lts
-
-.PHONY: dnf-upgrade
-dnf-upgrade: dnf-plugins dnf-settings
-	@sudo dnf -y upgrade --refresh
-
-# Speed up the initial run by installing all RPM packages in one go
-.PHONY: install-all-rpm-packages
-install-all-rpm-packages: dnf-upgrade
-	@sudo dnf -y install $(PKG_RPM) $(EXT_DNF) $(PKG_FONT)
+##@ Lifecycle
 
 .PHONY: start-backup-timers
 start-backup-timers: $(XDG_CONFIG_HOME)/systemd/user/restic-backup@.service \
@@ -1699,8 +1666,57 @@ stop-backup-timers: $(XDG_CONFIG_HOME)/systemd/user/restic-backup@.service \
 
 ########################################################################################################################
 #
-# Main targets
+# Aliases
 #
+
+.PHONY: snap
+snap: snapd
+
+.PHONY: vscode
+vscode: code $(EXT_VSCODE)
+
+.PHONY: ecryptfs
+ecryptfs: ecryptfs-utils
+
+.PHONY: diff
+diff: diffutils ydiff git-split-diffs
+
+.PHONY: intellij
+intellij: intellij-idea-community $(EXT_INTELLIJ)
+
+.PHONY: geoclue
+geoclue: geoclue2
+
+.PHONY: streamcontroller
+streamcontroller: com.core447.StreamController
+
+.PHONY: backup-home
+backup-home: backup-home-primary backup-home-secondary backup-home-cloud
+
+.PHONY: backup-router
+backup-router: backup-nebula-primary backup-nebula-secondary backup-nebula-cloud
+
+.PHONY: backup-system
+backup-system: backup-system-primary backup-system-secondary backup-system-cloud
+
+.PHONY: wget
+wget: wget2
+
+.PHONY: dnf
+dnf: dnf5
+
+.PHONY: nvm
+nvm: $(NVM_DIR)/nvm.sh
+
+.PHONY: nodejs
+nodejs: nodejs-lts
+
+########################################################################################################################
+#
+# Main Targets
+#
+
+##@ Bootstrap & General
 
 init: dnf-upgrade install-all-rpm-packages files install patch start-backup-timers ## Run initial setup (install all packages, files and patches)
 
@@ -1710,29 +1726,34 @@ files: $(FILES) ## Check that all managed files are up-to-date
 
 patch: $(PATCH) ## Check system patches
 
+setup: $(SETUP) ## Run setup scripts that require manual input
+
+backup: $(BACKUP) ## Backup everything
+
 update: $(UPDATE) ## Update installed software
 
 clean: $(CLEAN) ## Do a system cleanup
 
-setup: $(SETUP) ## Run setup scripts that require manual input
-
 check: $(CHECK) ## Perform different checks
-
-backup: $(BACKUP) ## Backup everything
 
 all: install files patch update clean setup check backup ## install, check, update, patch packages and firmware; check and backup everything
 
 help: ## Display this help message
-	@awk 'BEGIN {FS = ":.*##"; printf "Usage:\033[36m\033[0m\n"} \
-	/^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2 } \
-	/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' \
-	$(MAKEFILE_LIST)
+	@awk -F ':.*## ' ' \
+		BEGIN { printf "Usage:\n  make \033[36m<target>\033[0m\n" } \
+		FNR == 1 { sec = "General" } \
+		/^##@ / { sec = substr($$0, 5) } \
+		!/^[a-zA-Z0-9_.-]+:([^=].*)?## / { next } \
+		!(sec in help) { secs[++n] = sec } \
+		{ help[sec] = help[sec] sprintf("  \033[36m%-26s\033[0m %s\n", $$1, $$2) } \
+		END { for (i = 1; i <= n; i++) printf "\n\033[1m%s\033[0m\n%s", secs[i], help[secs[i]] }' \
+		$(MAKEFILE_LIST)
 
 # Debug
-printvars:
+print-vars: ## Print Make variables defined in this Makefile
 	@$(foreach v,$(sort $(.VARIABLES)), \
 		$(if $(filter-out environment% default automatic, \
 			$(origin $v)),$(warning $v=$($v) ($(value $v)))))
 
-.PHONY: $(INSTALL) $(PATCH) $(UPDATE) $(CLEAN) $(SETUP) $(CHECK) $(BACKUP) \
-	init files install patch update clean setup check backup all help printvars
+.PHONY: $(INSTALL) $(PATCH) $(SETUP) $(BACKUP) $(UPDATE) $(CLEAN) $(CHECK)
+.PHONY: init install files patch setup backup update clean check all help print-vars
