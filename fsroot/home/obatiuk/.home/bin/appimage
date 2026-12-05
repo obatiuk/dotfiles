@@ -69,6 +69,9 @@ list_apps() {
 install_appimage() {
     local source="$1"
     local is_inplace_update="$2"
+    local force_overwrite="$3"
+    local mv_flag="-i"
+    [[ "$force_overwrite" == "true" ]] && mv_flag="-f"
 
     if [[ -z "$source" ]]; then
         echo "Error: Please provide a local file path or URL."
@@ -96,8 +99,8 @@ install_appimage() {
                 echo "File is already in the destination directory. Re-integrating..."
             else
                 echo "Moving file to $BIN_DIR..."
-                # Use -i to prevent silent overwrite of a different file with the same name
-                mv -i "$source" "$dest_path" || { echo "Move failed or canceled."; exit 1; }
+                # Use -i by default to prevent silent overwrite unless --force is passed
+                mv "$mv_flag" "$source" "$dest_path" || { echo "Move failed or canceled."; exit 1; }
             fi
         fi
     else
@@ -129,7 +132,7 @@ install_appimage() {
                 echo "Renaming to extracted name: ${target_name}.AppImage"
                 # Check for collision before renaming
                 if [[ -e "$new_dest_path" && ! "$dest_path" -ef "$new_dest_path" ]]; then
-                    mv -i "$dest_path" "$new_dest_path"
+                    mv "$mv_flag" "$dest_path" "$new_dest_path"
                 else
                     mv "$dest_path" "$new_dest_path"
                 fi
@@ -186,7 +189,7 @@ install_appimage() {
                 echo "Applying fallback rename to clean format: ${clean_name}.appimage"
                 # Check for collision on auto-rename
                 if [[ -e "$new_dest_path" && ! "$dest_path" -ef "$new_dest_path" ]]; then
-                    mv -i "$dest_path" "$new_dest_path"
+                    mv "$mv_flag" "$dest_path" "$new_dest_path"
                 else
                     mv "$dest_path" "$new_dest_path"
                 fi
@@ -477,7 +480,11 @@ check_apps() {
 # Command Line Interface routing
 case "$1" in
     install)
-        install_appimage "$2"
+        if [[ "$2" == "-f" || "$2" == "--force" ]]; then
+            install_appimage "$3" "false" "true"
+        else
+            install_appimage "$2"
+        fi
         ;;
     import)
         import_dir "$2"
@@ -507,7 +514,7 @@ case "$1" in
     *)
         echo "AppImage Manager"
         echo "Usage: $0 {install|import|list(ls)|update|update-all|remove(rm)|check}"
-        echo "  install <file/url>      - Download/Move an AppImage and integrate it."
+        echo "  install [-f|--force] <file/url> - Download/Move an AppImage and integrate it."
         echo "  import <directory>      - Recursively find, move, and integrate all AppImages from a folder."
         echo "  list (ls)               - Show all locally installed AppImages."
         echo "  update <filename>       - Update a specific installed AppImage."

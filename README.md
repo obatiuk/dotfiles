@@ -56,7 +56,7 @@ A few interactive and credential tasks are intentionally left out of `make init`
 
 1. **Interactive Hardware & Security Setup:** Run `make -C ~/.home/.dotfiles.d setup` to configure `eCryptfs` private
    storage, `U2F` key permissions, Secure Boot `MOK` key enrollment (`mokutil` for signed `akmods` such as `NVIDIA`
-   drivers), `USBGuard` rules, and `lm_sensors` hardware detection.
+   drivers), and `lm_sensors` hardware detection.
 2. **Sync Backup Credentials to the Keyring:** Scheduled `Restic` user services read repository and `MQTT` secrets from
    `libsecret`. Once `~/.password-store` is restored, run `sync-restic-env-local --env-name=primary`,
    `sync-restic-env-local --env-name=secondary`, `sync-restic-env-cloud --env-name=cloud`, `sync-mqtt-env-primary`, and
@@ -72,7 +72,7 @@ A few interactive and credential tasks are intentionally left out of `make init`
 | `make install` | -        | Install configured packages, extensions, desktop settings, and user services.              |
 | `make files`   | -        | Symlink `$HOME` dotfiles and render `.template` configs into `$HOME` and `/etc`.           |
 | `make patch`   | -        | Apply OS settings, `GNOME` tweaks, and auto-detected hardware patches.                     |
-| `make setup`   | -        | Run interactive one-time security and hardware setup (`eCryptfs`, `MOK`, `USBGuard`, etc). |
+| `make setup`   | -        | Run interactive one-time setup tasks (`eCryptfs`, `U2F`, `MOK`, and `lm_sensors`).         |
 | `make update`  | `update` | Update `DNF` packages, `Flatpak`s, `Snap`s, `AppImage`s, plugins, and `fwupd` firmware.    |
 | `make check`   | -        | Audit OS `EOL`, security updates, `CPU`/firmware security, `SMART` disks, and `RPM` drift. |
 | `make backup`  | `backup` | Run all `Restic` backup profiles and push `pass` password store changes.                   |
@@ -105,9 +105,10 @@ A few interactive and credential tasks are intentionally left out of `make init`
   directories configured in `.bashrc.d/bashrc-xdg` to keep `$HOME` uncluttered. System files and `systemd` units ending
   in `.template` render via `envsubst` on install, while `sync-gnome-settings` writes live `dconf` tweaks back to
   tracked `.ini` files.
-- **Auto-Detected Hardware Profiles:** `Makefile` detects the hardware model via `hostnamectl` (or `dmidecode`) and
-  includes `include/device/<model>/<model>.mk` automatically when a matching profile exists (such as `xps-15-7590` for
-  `Dell XPS 15 7590` audio/Bluetooth fixes, deep sleep, `NVIDIA` drivers, and `Dell Command | Configure` `BIOS` setup).
+- **Auto-Detected Hardware Profiles:** `Makefile` reads `/sys/devices/virtual/dmi/id/product_name` (falling back to
+  `hostnamectl`) and includes `include/device/<model>/<model>.mk` automatically when a matching profile exists (such as
+  `xps-15-7590` for `Dell XPS 15 7590` audio/Bluetooth fixes, deep sleep, `NVIDIA` drivers, and
+  `Dell Command | Configure` `BIOS` setup).
 - **Metered-Aware `Restic` Backups:** `systemd` user timers run lock-guarded `restic-backup`, `restic-stats`, and
   `restic-check` jobs across `primary`, `secondary`, and `cloud` targets, reporting state and auto-discovery sensors to
   `Home Assistant` over `MQTT`. When internet verification is enabled, the backup agent checks

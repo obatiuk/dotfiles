@@ -30,7 +30,6 @@
 # Configuration Files (XDG_CONFIG_HOME)
 export DOCKER_CONFIG="${XDG_CONFIG_HOME}/docker"         # Docker client configuration
 export WGETRC="${XDG_CONFIG_HOME}/wget/wgetrc"           # Wget configuration file
-export GTK2_RC_FILES="${XDG_CONFIG_HOME}/gtk-2.0/gtkrc"  # GTK2 configuration
 
 # Data Files (XDG_DATA_HOME)
 export ANDROID_USER_HOME="${XDG_DATA_HOME}/android"      # Android SDK/emulator data (.android)

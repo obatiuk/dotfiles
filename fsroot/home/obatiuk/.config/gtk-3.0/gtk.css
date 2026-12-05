@@ -1,4 +1,240 @@
-/* * { -GtkWidget-cursor-aspect-ratio: 0.2; } */
+/* Unified Arc-Darker overrides for GTK3 (adw-gtk3) */
+
+@define-color accent_bg_color #5294e2;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #2679db;
+@define-color destructive_bg_color #cc575d;
+@define-color destructive_fg_color #ffffff;
+@define-color destructive_color #cc575d;
+@define-color success_bg_color #53a93f;
+@define-color success_fg_color #ffffff;
+@define-color warning_bg_color #f27835;
+@define-color warning_fg_color #ffffff;
+@define-color error_bg_color #cc575d;
+@define-color error_fg_color #ffffff;
+
+@define-color window_bg_color #f5f6f7;
+@define-color window_fg_color #5c616c;
+@define-color view_bg_color #ffffff;
+@define-color view_fg_color #5c616c;
+@define-color headerbar_bg_color #2f343f;
+@define-color headerbar_fg_color #cfd6e6;
+@define-color headerbar_border_color #21252b;
+@define-color headerbar_backdrop_color #323743;
+@define-color headerbar_shade_color rgba(26, 28, 34, 0.65);
+@define-color sidebar_bg_color #ebeced;
+@define-color sidebar_fg_color #5c616c;
+@define-color sidebar_backdrop_color #f1f2f4;
+@define-color card_bg_color #ffffff;
+@define-color card_fg_color #5c616c;
+@define-color dialog_bg_color #f5f6f7;
+@define-color dialog_fg_color #5c616c;
+@define-color popover_bg_color #ffffff;
+@define-color popover_fg_color #5c616c;
+
+/* Dark headerbar & compact window chrome */
+.titlebar:not(headerbar),
+headerbar {
+    min-height: 30px;
+    padding: 2px 6px;
+    background-image: none;
+    background-color: #2f343f;
+    color: #cfd6e6;
+    border-bottom: 1px solid #21252b;
+    box-shadow: none;
+}
+
+.titlebar:backdrop:not(headerbar),
+headerbar:backdrop {
+    background-image: none;
+    background-color: #323743;
+    color: rgba(207, 214, 230, 0.6);
+}
+
+headerbar .title {
+    color: #cfd6e6;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+headerbar .subtitle {
+    color: rgba(207, 214, 230, 0.7);
+}
+
+headerbar button:not(.suggested-action):not(.destructive-action) {
+    min-height: 22px;
+    min-width: 22px;
+    padding: 2px 6px;
+    margin-top: 1px;
+    margin-bottom: 1px;
+    border-radius: 4px;
+    color: #cfd6e6;
+}
+
+headerbar button:not(.suggested-action):not(.destructive-action):hover {
+    background-image: none;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+headerbar button:not(.suggested-action):not(.destructive-action):active,
+headerbar button:not(.suggested-action):not(.destructive-action):checked {
+    background-image: none;
+    background-color: rgba(0, 0, 0, 0.22);
+}
+
+headerbar button.titlebutton {
+    min-height: 20px;
+    min-width: 20px;
+    padding: 2px;
+    border-radius: 9999px;
+}
+
+headerbar button.titlebutton.close:hover {
+    background-image: none;
+    background-color: #cc575d;
+    color: #ffffff;
+}
+
+headerbar button.titlebutton.close:active {
+    background-image: none;
+    background-color: #d7787d;
+    color: #ffffff;
+}
+
+headerbar entry,
+headerbar spinbutton {
+    min-height: 24px;
+    margin-top: 1px;
+    margin-bottom: 1px;
+    border-radius: 5px;
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: #21252b;
+    color: #cfd6e6;
+    caret-color: #cfd6e6;
+}
+
+/* Match the GTK4 8px window radius (adw-gtk3 uses 15px); include terminal-window (GNOME Terminal's custom CSS node)
+   while keeping tiled, maximized, fullscreen, solid CSD, tooltip, popup, and messagedialog frames untouched */
+.csd:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd):not(.popup):not(tooltip):not(messagedialog) > decoration {
+    border-radius: 8px 8px 0 0;
+}
+
+window.csd.unified:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd),
+window.csd.unified:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) > decoration,
+window.csd.unified:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) > decoration-overlay {
+    border-radius: 8px;
+}
+
+.background:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd):not(messagedialog) .titlebar,
+window:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) stack headerbar:first-child,
+window:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) stack headerbar:last-child {
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+}
+
+window:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) headerbar:first-child,
+window:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) separator:first-child + headerbar,
+terminal-window:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) headerbar:first-child {
+    border-top-left-radius: 8px;
+}
+
+window:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) headerbar:last-child,
+terminal-window:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd) headerbar:last-child {
+    border-top-right-radius: 8px;
+}
+
+/* 1px #21252b window outline matching the Arc-Dark shell menus (adw-gtk3 uses a 5% black outline); popup menus,
+   tooltips, and ddterm (own resize strips) are skipped, tiled, maximized, and fullscreen windows stay borderless */
+.csd:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd):not(.popup):not(tooltip):not(messagedialog):not(#ddterm-window) > decoration {
+    box-shadow: 0 3px 8px 1px rgba(0, 0, 0, 0.3), 0 0 0 1px #21252b;
+}
+
+.csd:not(.tiled):not(.tiled-top):not(.tiled-right):not(.tiled-bottom):not(.tiled-left):not(.maximized):not(.fullscreen):not(.solid-csd):not(.popup):not(tooltip):not(messagedialog):not(#ddterm-window) > decoration:backdrop {
+    /* Same offset/blur/spread as the focused shadow: GTK3 derives the CSD shadow extents from them, and any
+       difference resizes the window on every focus change; only the alpha may differ */
+    box-shadow: 0 3px 8px 1px rgba(0, 0, 0, 0.14), 0 0 0 1px #21252b;
+}
+
+messagedialog.csd > decoration {
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 0 0 1px #21252b;
+}
+
+/* Arc-Darker dark filechooser sidebar */
+filechooser placessidebar.sidebar,
+.nautilus-window placessidebar.sidebar {
+    background-color: #353945;
+    color: #bac3cf;
+}
+
+filechooser placessidebar.sidebar row,
+filechooser placessidebar.sidebar row label,
+filechooser placessidebar.sidebar row image {
+    color: #bac3cf;
+}
+
+filechooser placessidebar.sidebar row:selected {
+    background-color: #5294e2;
+    color: #ffffff;
+}
+
+filechooser placessidebar.sidebar row:selected label,
+filechooser placessidebar.sidebar row:selected image {
+    color: #ffffff;
+}
+
+/* Keep GNOME Terminal chrome on Arc-Dark */
+terminal-window.background,
+terminal-window menubar,
+terminal-window notebook > header {
+    background-color: #2f343f;
+    border-color: #21252b;
+    color: #cfd6e6;
+}
+
+terminal-window notebook > header tab {
+    min-height: 24px;
+    padding: 2px 8px;
+    color: rgba(207, 214, 230, 0.7);
+}
+
+terminal-window notebook > header tab:checked {
+    background-color: #383c4a;
+    color: #ffffff;
+}
+
+/* Terminal scrollbars follow the Arc-Dark #383c4a terminal background instead of the light view color */
+terminal-window scrollbar,
+#ddterm-window scrollbar {
+    background-color: #383c4a;
+}
+
+terminal-window scrollbar slider,
+#ddterm-window scrollbar slider {
+    color: #d3dae3;
+}
+
+/* ddterm resize strips (GtkEventBox -> widget.background) and split-pane handles use the light @window_bg_color
+   (#f5f6f7) override; match its #2f343f tab bar with #21252b delimiter lines */
+#ddterm-window widget.background {
+    background-color: #2f343f;
+}
+
+#ddterm-window widget.background > separator {
+    background-color: #21252b;
+}
+
+#ddterm-window paned > separator:not(:selected) {
+    background-image: image(#21252b);
+}
+
+#ddterm-window paned > separator.wide:not(:selected) {
+    background-color: #2f343f;
+    background-image: image(#21252b), image(#21252b);
+}
+
+#ddterm-window.pillarbox paned {
+    border-color: #21252b;
+}
 
 VteTerminal,
 TerminalScreen,

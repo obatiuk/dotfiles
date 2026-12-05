@@ -1,6 +1,6 @@
 [org/gnome/shell]
 disable-user-extensions=false
-favorite-apps=['org.gnome.Nautilus.desktop', 'org.gnome.Terminal.desktop', 'intellij-idea-community_intellij-idea-community.desktop', 'code_code.desktop', 'vivaldi-stable.desktop', 'google-chrome.desktop', 'firefox.desktop', 'md.obsidian.Obsidian.desktop', 'xmind.desktop', 'org.gnome.gedit.desktop', 'chrome-cinhimbnkkaeohfgghhklpknlkffjgod-Profile_4.desktop', 'chrome-hpfldicfbfomlpcikngkocigghgafkph-Profile_4.desktop', 'org.gnome.Pomodoro.desktop', 'cc.arduino.IDE2.desktop', 'calibre-gui.desktop', 'com.valvesoftware.Steam.desktop', 'slack_slack.desktop', 'wine-Programs-reMarkable-reMarkable.desktop']
+favorite-apps=['org.gnome.Nautilus.desktop', 'org.gnome.Terminal.desktop', 'intellij-idea-community_intellij-idea-community.desktop', 'code_code.desktop', 'vivaldi-stable.desktop', 'google-chrome.desktop', 'firefox.desktop', 'md.obsidian.Obsidian.desktop', 'org.gnome.gedit.desktop', 'chrome-cinhimbnkkaeohfgghhklpknlkffjgod-Profile_4.desktop', 'chrome-hpfldicfbfomlpcikngkocigghgafkph-Profile_4.desktop', 'io.github.focustimerhq.FocusTimer.desktop', 'cc.arduino.IDE2.desktop', 'calibre-gui.desktop', 'com.valvesoftware.Steam.desktop']
 remember-mount-password=false
 
 [org/gnome/settings-daemon/plugins/media-keys]
@@ -8,6 +8,8 @@ custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybin
 home=['<Super>h']
 screensaver=['<Super>l']
 control-center=['<Super>s']
+www=['<Super>w']
+rotate-video-lock-static=['XF86RotationLockToggle']
 rfkill=@as []
 rfkill-bluetooth=@as []
 rfkill-bluetooth-static=@as []
@@ -34,7 +36,8 @@ command='${SYS_MONITOR_CMD}'
 binding='<Shift><Control>Escape'
 
 [org/gnome/desktop/interface]
-gtk-theme='Arc-Darker'
+gtk-theme='adw-gtk3'
+accent-color='blue'
 color-scheme='prefer-dark'
 icon-theme='MoreWaita'
 show-battery-percentage=true
@@ -65,7 +68,7 @@ color-shading-type='solid'
 picture-options='zoom'
 
 [org/gnome/desktop/wm/keybindings]
-maximize=@as []
+maximize=['<Shift><Super>f']
 minimize=@as []
 move-to-monitor-left=['<Shift><Super>z']
 move-to-monitor-right=['<Shift><Super>x']
@@ -75,10 +78,10 @@ switch-group=['<Primary>grave']
 switch-group-backward=['<Primary><Shift>grave']
 switch-panels=['<Control><Alt>Tab']
 switch-panels-backward=['<Shift><Control><Alt>Tab']
-switch-to-workspace-1=['<Super>1']
-switch-to-workspace-2=['<Super>2']
-switch-to-workspace-3=['<Super>3']
-switch-to-workspace-4=['<Super>4']
+switch-to-workspace-1=@as []
+switch-to-workspace-2=@as []
+switch-to-workspace-3=@as []
+switch-to-workspace-4=@as []
 switch-to-workspace-down=@as []
 switch-to-workspace-last=['<Super>End']
 switch-to-workspace-left=@as []
@@ -87,6 +90,22 @@ switch-to-workspace-up=@as []
 switch-windows=['<Primary>Tab']
 switch-windows-backward=['<Primary><Shift>Tab']
 unmaximize=@as []
+
+[org/gnome/shell/keybindings]
+focus-active-notification=['<Super>n']
+switch-to-application-1=['<Super>1']
+switch-to-application-2=['<Super>2']
+switch-to-application-3=['<Super>3']
+switch-to-application-4=['<Super>4']
+switch-to-application-5=['<Super>5']
+switch-to-application-6=['<Super>6']
+switch-to-application-7=['<Super>7']
+switch-to-application-8=['<Super>8']
+switch-to-application-9=['<Super>9']
+toggle-application-view=['<Super>a']
+toggle-message-tray=['<Super>v']
+toggle-overview=['<Super>o']
+toggle-quick-settings=@as []
 
 [org/gnome/mutter/keybindings]
 toggle-tiled-left=@as []
@@ -138,7 +157,7 @@ workspaces-only-on-primary=false
 experimental-features=['scale-monitor-framebuffer']
 attach-modal-dialogs=true
 
-[org/gnome/SessionManager]
+[org/gnome/gnome-session]
 logout-prompt=false
 
 [org/gnome/settings-daemon/plugins/color]
@@ -159,7 +178,20 @@ show-hidden-files=true
 default-visible-columns=['name', 'size', 'type', 'where', 'date_modified']
 default-zoom-level='small'
 
-[org/gtk/Settings/FileChooser]
+[org/gtk/settings/file-chooser]
+sort-column='name'
+date-format='regular'
+show-hidden=true
+clock-format='24h'
+startup-mode='cwd'
+show-type-column=true
+sort-order='ascending'
+type-format='category'
+show-size-column=true
+location-mode='path-bar'
+sort-directories-first=true
+
+[org/gtk/gtk4/settings/file-chooser]
 sort-column='name'
 date-format='regular'
 show-hidden=true

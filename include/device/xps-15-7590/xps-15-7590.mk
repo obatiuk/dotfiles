@@ -13,7 +13,7 @@ DF_DELL_FSROOT := $(DF_DELL)/fsroot
 
 ##@ Provisioning
 
-PKG_RPM += grubby
+PKG_RPM += grubby v4l-utils
 
 ########################################################################################################################
 #
@@ -45,14 +45,15 @@ FILES += /etc/sysctl.d/97-swappiness.conf
 # Dell Command | Configure tool
 FILES += /opt/dell/dcc/cctk
 /opt/dell/dcc/cctk: $(DF_DELL)/dist/cc.tar.gz | tar
-	@mkdir -p /tmp/cc
-	@tar -xf $< -C /tmp/cc
-	@sudo rpm -Uvh --force /tmp/cc/*.rpm
-	@sudo systemctl disable --now instsvcdrv.service
+	@_tmp="$$(mktemp -d)"
+	@trap 'rm -rf "$${_tmp}"' EXIT
+	@tar -xf $< -C "$${_tmp}"
+	@sudo rpm -Uvh --force "$${_tmp}"/*.rpm
+	@sudo systemctl disable --now instsvcdrv.service || true
 	@sudo rm -f /etc/systemd/system/instsvcdrv.service
 	@sudo systemctl mask instsvcdrv.service
-	@rm -rf /tmp/cc
-	@sudo touch $@
+	@test -x $@
+	@sudo touch -c $@
 
 ########################################################################################################################
 #
@@ -66,16 +67,25 @@ fix-dell-deep-sleep: grubby
 
 # Remove redness from video stream
 .PHONY: fix-dell-camera
-fix-dell-camera:
-	@$(call dnf,v4l-utils)
+fix-dell-camera: | v4l-utils
 	@v4l2-ctl -c saturation=42
 
 .PHONY: install-nvidia-drivers
-install-nvidia-drivers: /etc/yum.repos.d/rpmfusion-nonfree.repo akmods grubby
-	@sudo dnf -y install akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader libva-nvidia-driver libva-utils vdpauinfo
-	@sudo grubby --update-kernel=ALL --args='rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
-	@sudo akmods --force
-	@sudo dracut --force
+install-nvidia-drivers: /etc/yum.repos.d/rpmfusion-nonfree.repo | akmods grubby
+	@$(call dnf,akmod-nvidia xorg-x11-drv-nvidia-cuda xorg-x11-drv-nvidia-power vulkan-loader \
+		libva-nvidia-driver libva-utils vdpauinfo)
+	@if ! sudo grubby --info=DEFAULT | grep -Fq 'rd.driver.blacklist=nouveau'; then
+	@	sudo grubby --update-kernel=ALL --args='rd.driver.blacklist=nouveau modprobe.blacklist=nouveau'
+	@fi
+	@for _unit in nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service; do
+	@	if ! systemctl -q is-enabled "$${_unit}" 2>/dev/null; then
+	@		sudo systemctl enable "$${_unit}"
+	@	fi
+	@done
+	@if [ -n "$(FORCE)" ] || ! modinfo -n nvidia >/dev/null 2>&1; then
+	@	sudo akmods --force
+	@	sudo dracut --force
+	@fi
 
 .PHONY: install-dell-bios-settings
 install-dell-bios-settings: /opt/dell/dcc/cctk

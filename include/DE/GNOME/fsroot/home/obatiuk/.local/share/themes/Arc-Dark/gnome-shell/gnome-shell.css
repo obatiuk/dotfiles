@@ -1,0 +1,42 @@
+/* Unified Arc-Dark overlay on top of GNOME Shell's built-in dark theme */
+
+#panel {
+    height: 26px;
+    background-color: rgba(47, 52, 63, 0.94);
+    font-weight: 600;
+}
+
+#panel .panel-button {
+    border-width: 2px;
+    border-radius: 6px;
+    padding: 0 8px;
+    color: #d3dae3;
+}
+
+.popup-menu-content,
+.candidate-popup-content {
+    background-color: #2f343f;
+    border: 1px solid #21252b;
+    border-radius: 10px;
+    color: #d3dae3;
+}
+
+.quick-toggle-menu,
+.message,
+.events-button,
+.world-clocks-button,
+.weather-button {
+    background-color: #383c4a;
+    border-radius: 8px;
+    color: #d3dae3;
+}
+
+.osd-window,
+.switcher-list,
+.workspace-switcher,
+.resize-popup,
+.screenshot-ui-panel {
+    background-color: rgba(47, 52, 63, 0.95);
+    border: 1px solid #21252b;
+    color: #d3dae3;
+}

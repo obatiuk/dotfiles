@@ -5,10 +5,12 @@
 **/*/.browserpass.json filter=git-crypt diff=git-crypt
 **/*/lst.exclude.* filter=git-crypt diff=git-crypt
 **/*/bookmarks filter=git-crypt diff=git-crypt
+**/*/sync-to-private filter=git-crypt diff=git-crypt
 **/User/settings.json filter=git-crypt diff=git-crypt
 **/*/*.nmconnection* filter=git-crypt diff=git-crypt
 **/*/secrets.mk filter=git-crypt diff=git-crypt
 **/zones/*.xml filter=git-crypt diff=git-crypt
+**/usbguard/rules.conf filter=git-crypt diff=git-crypt
 **/*.tar.gz filter=git-crypt diff=git-crypt
 
 **/*/*.png -text diff=exif

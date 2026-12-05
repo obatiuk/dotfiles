@@ -6,10 +6,9 @@
 .SUFFIXES:
 
 SHELL = /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
 MAKEFLAGS += --no-builtin-rules --no-builtin-variables --warn-undefined-variables
-
-# Useful debug options
-# .SHELLFLAGS := -eu -o pipefail -c
+FORCE := $(if $(findstring B,$(firstword -$(MAKEFLAGS))),true)
 
 ifeq ($(shell id -u), 0)
 $(error This Makefile MUST NOT be executed as root.)
@@ -40,15 +39,19 @@ export XDG_CONFIG_HOME ?= $(HOME)/.config
 export XDG_DATA_HOME ?= $(HOME)/.local/share
 export XDG_STATE_HOME ?= $(HOME)/.local/state
 export XDG_CACHE_HOME ?= $(HOME)/.cache
-export XDG_PICTURES_DIR ?= $(HOME)/Private/Pictures
+export XDG_DOWNLOAD_DIR ?= $(HOME)/Downloads
+export XDG_PICTURES_DIR ?= $(HOME)/Pictures
 export NVM_DIR ?= $(XDG_DATA_HOME)/nvm
 export NOW := $(shell date +%Y-%m-%d_%H:%M:%S)
 export TODAY := $(shell date -I)
 
-MODEL := $(shell (if command -v hostnamectl > /dev/null 2>&1; \
-	then hostnamectl | grep 'Hardware Model:' | sed 's/^.*: //'; \
-	else sudo dmidecode -s system-product-name ; fi) | tr "[:upper:]" "[:lower:]" | sed 's/ /-/g')
-OS_RELEASE_EOL=$(shell grep -o 'SUPPORT_END=.*' /etc/os-release | sed 's/SUPPORT_END=//' )
+FEDORA_VERSION := $(shell rpm -E %fedora)
+MODEL := $(shell (if [ -r /sys/devices/virtual/dmi/id/product_name ]; then \
+	cat /sys/devices/virtual/dmi/id/product_name; \
+	elif command -v hostnamectl >/dev/null 2>&1; then \
+	hostnamectl | sed -n 's/.*Hardware Model: //p'; \
+	fi) | tr "[:upper:]" "[:lower:]" | sed 's/ /-/g')
+OS_RELEASE_EOL := $(shell sed -n 's/^SUPPORT_END=//p' /etc/os-release)
 
 DF_MAKEFILE_NAME := $(abspath $(lastword $(MAKEFILE_LIST)))
 DF_ROOT := $(abspath $(dir $(DF_MAKEFILE_NAME)))
@@ -73,26 +76,13 @@ ULAUNCHER_EXT := $(XDG_DATA_HOME)/ulauncher/extensions
 VIVALDI_CONF := $(XDG_CONFIG_HOME)/vivaldi/CustomUIModifications
 BACKUP_CONF := $(DOTHOME_BACKUP)
 
-COPR_BETTER_FONTS_REPO := /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:hyperreal\:better_fonts.repo
 COPR_DDCUTIL_REPO := /etc/yum.repos.d/_copr\:copr.fedorainfracloud.org\:rockowitz\:ddcutil.repo
 
 # Backup configuration names
 CONF_BACKUP := system nebula home
 
 # Backup environment names
-ENV_BACKUP:= primary secondary cloud
-
-# Vivaldi configuration files
-FILES_VIVALDI := $(shell find $(DF_VIVALDI_CONF) -type f -print)
-
-# Backup configuration files
-FILES_BACKUP_CONF := $(shell find $(DF_BACKUP_CONF) -type f -print)
-
-VIVALDI_CONF_FILES := $(patsubst $(DF_VIVALDI_CONF)/%,$(VIVALDI_CONF)/%,$(FILES_VIVALDI))
-BACKUP_CONF_FILES := $(patsubst $(DF_BACKUP_CONF)/%,$(BACKUP_CONF)/%,$(FILES_BACKUP_CONF))
-
-# Editors
-EDITORS := /usr/bin/vi /usr/bin/nano /usr/bin/micro
+ENV_BACKUP := primary secondary cloud
 
 DOCKER_CMD := podman
 
@@ -106,13 +96,23 @@ CLEAN =
 CHECK =
 PKG_RPM =
 
-# Include secrets
+# Include secrets when unlocked (allow help, print-vars, and systemd *-no-deps targets when locked)
+BACKUP_HOST ?=
+STEP_CA_URL ?=
+HOMELAB_ROOT_CA_SHA256 ?=
+ROOT_CA_V2_ANCHOR ?= /etc/pki/ca-trust/source/anchors/homelab-rootca.crt
+PRIVATE_MOUNT ?=
+HOME_WIFI_SSID ?=
+HOME_WIFI_PASSKEY ?=
+HOME_WIFI_CLONED_MAC ?=
+
 -include $(DF_INCLUDE)/secrets.mk
 
+ifneq ($(strip $(filter-out help print-vars %-no-deps,$(or $(MAKECMDGOALS),help))),)
 $(foreach v,BACKUP_HOST STEP_CA_URL HOMELAB_ROOT_CA_SHA256 ROOT_CA_V2_ANCHOR PRIVATE_MOUNT \
 	HOME_WIFI_SSID HOME_WIFI_PASSKEY HOME_WIFI_CLONED_MAC,\
-	$(if $(strip $(value $v)),,$(error $v is not set)))
-export BACKUP_HOST PRIVATE_MOUNT HOME_WIFI_SSID HOME_WIFI_PASSKEY HOME_WIFI_CLONED_MAC
+	$(if $(strip $(value $v)),,$(error $v is not set - ensure include/secrets.mk is unlocked via 'git-crypt unlock')))
+endif
 
 ########################################################################################################################
 #
@@ -122,14 +122,11 @@ export BACKUP_HOST PRIVATE_MOUNT HOME_WIFI_SSID HOME_WIFI_PASSKEY HOME_WIFI_CLON
 # Remove all URI components except package name and arch if the package is an URL
 # Force package installation if `-B` flag is present
 define dnf
-	$(foreach pkg, $(strip $(1)), \
-		$(eval $@_PACKAGE = $(pkg)) \
-		$(eval $@_SOURCE = $(pkg)) \
-		$(if $(findstring $(slash),$($@_PACKAGE)), \
-			$(eval $@_PACKAGE = $(subst .rpm,$(space),$(lastword $(subst $(slash),$(space),$(pkg)))))) \
-		$(if $(findstring B,$(firstword -$(MAKEFLAGS))), \
-			sudo dnf -y install $($@_SOURCE);$(NEWLINE), \
-			rpm -q $($@_PACKAGE) >& /dev/null || sudo dnf -y install $($@_SOURCE);$(NEWLINE)))
+	$(eval _DNF_PKGS := $(foreach pkg,$(strip $(1)),\
+		$(if $(findstring $(slash),$(pkg)),$(subst .rpm,,$(lastword $(subst $(slash),$(space),$(pkg)))),$(pkg))))
+	$(if $(FORCE), \
+		sudo dnf -y install $(strip $(1)), \
+		rpm -q $(_DNF_PKGS) >/dev/null 2>&1 || sudo dnf -y install $(strip $(1)))
 endef
 
 define clone
@@ -160,30 +157,35 @@ endef
 ##@ Provisioning
 
 # All RPM packages that do not require manual installation steps
-PKG_RPM += rpm deltarpm dnf5 dnf-utils rpmconf pam-u2f pamu2fcfg audit plymouth-system-theme NetworkManager
+PKG_RPM += rpm dnf5 rpmconf pam-u2f pamu2fcfg audit plymouth-system-theme NetworkManager
 PKG_RPM += akmods fwupd bluez mokutil brightnessctl ssh-audit coreutils openssl tuned acpi lm_sensors sysstat thermald
 PKG_RPM += make tree usbguard-selinux usbguard-notifier usbguard-dbus cifs-utils sharutils binutils usbutils pciutils
 PKG_RPM += iwlwifi-dvm-firmware iwlwifi-mld-firmware iwlwifi-mvm-firmware
-PKG_RPM += xdg-utils xdg-user-dirs dconf man-pages fuse fuse-libs lsb_release
-PKG_RPM += bash bash-completion screen progress pv tio dialog catimg wget2 bc uuid crudini gettext-envsubst symlinks
-PKG_RPM += fastfetch duf fd-find ydiff webp-pixbuf-loader feh nano htop btop fzf less httpie lynis cheat tldr golang
+PKG_RPM += xdg-utils xdg-user-dirs man-pages fuse fuse-libs gettext-envsubst
+PKG_RPM += bash bash-completion screen progress pv tio dialog catimg wget2 wget2-wget bc uuid crudini symlinks
+PKG_RPM += fastfetch duf fd-find ydiff gdk-pixbuf2 feh nano htop btop fzf less httpie lynis cheat tldr golang
 PKG_RPM += policycoreutils-devel mdns-scan fping nmap iotop-c tcpdump avahi avahi-tools samba-client
 PKG_RPM += gnupg2 pinentry-tty pass-otp pass-audit curl jq libnotify libsecret pwgen
-PKG_RPM += gvfs-mtp 7zip-standalone unrar bsdtar cabextract tar odt2txt qrencode moreutils
+PKG_RPM += 7zip-standalone unrar bsdtar cabextract tar odt2txt qrencode moreutils
 PKG_RPM += glow micro bat mc git gh diffutils git-lfs git-extras git-credential-libsecret git-crypt lynx whois
 PKG_RPM += perl-Image-ExifTool calibre ebook-tools dos2unix graphviz jpegoptim ImageMagick
-PKG_RPM += java-latest-openjdk java-21-openjdk java-25-openjdk adoptium-temurin-java-repository
+PKG_RPM += java-25-openjdk java-25-openjdk-devel adoptium-temurin-java-repository
 PKG_RPM += python3 python3-pip python3-devel python3-virtualenv shfmt ShellCheck
 PKG_RPM += libreoffice-writer libreoffice-calc libreoffice-filters minder firefox xsensors ffmpeg
-PKG_RPM += xsane diff-pdf media-player-info steam-devices kernel-modules-extra
+PKG_RPM += diff-pdf media-player-info steam-devices kernel-modules-extra
 PKG_RPM += dracut-squash NetworkManager-config-connectivity-fedora
 PKG_RPM += clamav clamav-freshclam clamav-data
 PKG_RPM += restic rsync rclone
 PKG_RPM += cups hplip hplip-gui
 
+# Legacy Fedora 43 compatibility (remove this block after upgrading to Fedora 44)
+ifeq ($(FEDORA_VERSION),43)
+PKG_RPM += gstreamer1-vaapi
+video-codecs: | gstreamer1-vaapi
+endif
+
 # DNF plugins
-EXT_DNF := dnf-plugins-core dnf-plugin-diff python3-dnf-plugin-tracer python3-dnf-plugin-rpmconf
-EXT_DNF += remove-retired-packages dracut-config-rescue clean-rpm-gpg-pubkey python3-dnf-plugin-show-leaves
+EXT_DNF := dnf5-plugins remove-retired-packages dracut-config-rescue clean-rpm-gpg-pubkey
 
 # All `snap` packages that do not require manual installation steps
 PKG_SNAP := chromium-ffmpeg mqtt-explorer
@@ -219,10 +221,6 @@ EXT_INTELLIJ += it.casaricci.hass.plugin
 # `micro` editor extensions
 EXT_MICRO += $(addprefix micro_,editorconfig fzf filemanager)
 
-# pass extensions
-EXT_PASS := symlink.bash age.bash ln.bash file.bash update.bash tessen.bash meta.bash
-EXT_PASS_FILES := $(addprefix $(PASS_EXT)/,$(EXT_PASS))
-
 INSTALL += firewalld
 firewalld:
 	@$(call dnf, $@)
@@ -246,6 +244,7 @@ firewalld:
 	@fi
 
 INSTALL += network
+network: ## Configure firewalld zones and home wired/Wi-Fi profiles
 network: /etc/NetworkManager/system-connections/wired-home.nmconnection \
 	/etc/NetworkManager/system-connections/wifi-home.nmconnection \
 	/etc/firewalld/zones/home-trusted.xml | firewalld
@@ -296,7 +295,9 @@ fedora-workstation-repositories: | crudini
 
 INSTALL += core
 core:
-	@sudo dnf -y install @core
+	@$(if $(FORCE), \
+		sudo dnf -y group install core, \
+		dnf group list --installed --hidden | grep -q '^core[[:space:]]' || sudo dnf -y group install core)
 
 INSTALL += ecryptfs-utils
 ecryptfs-utils:
@@ -307,71 +308,66 @@ ecryptfs-utils:
 INSTALL += fonts-ms
 fonts-ms: | curl
 	@$(call dnf,xorg-x11-font-utils)
-	@curl -sL -O --output-dir /tmp "https://phoenixnap.dl.sourceforge.net/project/mscorefonts2/rpms/msttcore-fonts-installer-2.6-1.noarch.rpm"
-	@sudo rpm -ivh --nodigest --nofiledigest /tmp/msttcore-fonts-installer-2.6-1.noarch.rpm
-	@rm -fv /tmp/msttcore-fonts-installer-2.6-1.noarch.rpm
-
-INSTALL += fonts-nerd
-fonts-nerd: | curl bsdtar
-	@install -d ${XDG_DATA_HOME}/fonts/NerdFonts
-	@curl -sL "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.zip" | bsdtar -xv -f - -C ${XDG_DATA_HOME}/fonts/NerdFonts
-	@curl -sL "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/FiraCode.zip" | bsdtar -xv -f - -C ${XDG_DATA_HOME}/fonts/NerdFonts
-	@fc-cache -fv
-
-INSTALL += fonts-better
-fonts-better: $(COPR_BETTER_FONTS_REPO)
-	@dnf download --releasever=42 --destdir=/tmp mozilla-fira-fonts-common mozilla-fira-mono-fonts mozilla-fira-sans-fonts
-	@sudo rpm -ivh /tmp/mozilla-fira-fonts-common*.rpm /tmp/mozilla-fira-mono-fonts*.rpm /tmp/mozilla-fira-sans-fonts*.rpm
-	@rm -f /tmp/mozilla*.rpm
-	@$(call dnf,fontconfig-font-replacements)
+	@if [ -n "$(FORCE)" ] || ! rpm -q msttcore-fonts-installer >/dev/null 2>&1; then
+	@	_rpm="/tmp/msttcore-fonts-installer-2.6-1.noarch.rpm"
+	@	trap 'rm -f "$${_rpm}"' EXIT
+	@	curl -fsSL -o "$${_rpm}" \
+			"https://phoenixnap.dl.sourceforge.net/project/mscorefonts2/rpms/msttcore-fonts-installer-2.6-1.noarch.rpm"
+	@	sudo rpm -Uvh --replacepkgs --nodigest --nofiledigest "$${_rpm}"
+	@fi
 
 INSTALL += fonts
-fonts: $(PKG_FONT) fonts-ms fonts-nerd fonts-better
+fonts: $(PKG_FONT) fonts-ms fonts-nerd
 
 INSTALL += flatpak
 flatpak:
 	@$(call dnf,$@)
 	@sudo flatpak --system remotes | grep 'flathub' > /dev/null || sudo flatpak --system remote-add --if-not-exists \
-		flathub https://flathub.org/repo/flathub.flatpakrepo
+		flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 	@flatpak --user remotes | grep 'flathub' > /dev/null || flatpak --user remote-add --if-not-exists \
-		flathub https://flathub.org/repo/flathub.flatpakrepo
+		flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 	@sudo flatpak --system remote-modify --no-filter --enable flathub
 	@flatpak --user remote-modify --no-filter --enable flathub
 
 INSTALL += snapd
 snapd:
 	@$(call dnf,$@)
-	@sudo [ ! -L /snap ] && sudo ln -svnf /var/lib/snapd/snap /snap
+	@if ! sudo test -L /snap; then sudo ln -svnf /var/lib/snapd/snap /snap; fi
 	@# A manual fix for the broken snap when `/usr/lib/snapd` link exists
 	@# (see https://discussion.fedoraproject.org/t/snap-stopped-working-on-f41/161371 and
 	@# https://github.com/canonical/snapd/commit/858801cf47fe5e8dc6307e4cf02191b7157fc0c2)
-	@sudo [ -L '/usr/lib/snapd' ] && sudo rm -rfi '/usr/lib/snapd'
-	@sudo snap set system refresh.retain=2
+	@if sudo test -L /usr/lib/snapd; then sudo rm -fv /usr/lib/snapd; fi
 	@sudo systemctl daemon-reload
-	@sudo systemctl restart $@
+	@sudo systemctl enable --now snapd.socket
+	@sudo snap wait system seed.loaded || true
+	@sudo snap set system refresh.retain=2
 
 INSTALL += nodejs-lts
 nodejs-lts: | $(NVM_DIR)/nvm.sh
-	@[ -n "$$( source $(NVM_DIR)/nvm.sh && nvm ls | grep -v 'N/A' | grep -o 'lts/[a-zA-Z]*' | head -n 1)" ] \
-		|| { . $(NVM_DIR)/nvm.sh && nvm install --lts; }
+	@set +u
+	@. $(NVM_DIR)/nvm.sh
+	@if ! { nvm ls | grep -v 'N/A' || true; } | grep -Eq 'lts/[a-zA-Z]+'; then
+	@	nvm install --lts
+	@fi
 
 INSTALL += git-split-diffs
 git-split-diffs: | nodejs
-	@. $(NVM_DIR)/nvm.sh && npm list -g $@ > /dev/null || { . $(NVM_DIR)/nvm.sh && npm install -g $@; }
+	@set +u
+	@. $(NVM_DIR)/nvm.sh
+	@npm list -g $@ >/dev/null 2>&1 || npm install -g $@
 
 INSTALL += docker
-docker: /etc/yum.repos.d/docker-ce.repo
-	-@sudo dnf -y remove --exclude=container-selinux \
-		docker \
-		docker-client \
-		docker-client-latest \
-		docker-common \
-		docker-latest \
-		docker-latest-logrotate \
-		docker-logrotate \
-		docker-selinux \
-		docker-engine-selinux \
-		docker-engine >/dev/null 2>&1 || true
+docker: ## Install rootless Podman and Docker Compose compatibility
+	@if rpm -q docker docker-client docker-common docker-engine >/dev/null 2>&1; then
+	@	sudo dnf -y remove --exclude=container-selinux \
+			docker \
+			docker-client \
+			docker-client-latest \
+			docker-common \
+			docker-selinux \
+			docker-engine-selinux \
+			docker-engine >/dev/null 2>&1 || true
+	@fi
 	@$(call dnf,podman docker-compose)
 	@sudo groupadd --force docker
 	@sudo usermod -aG docker '$(USER)'
@@ -389,14 +385,31 @@ ql700: | cups
 	@sudo setsebool mmap_low_allowed 1
 
 INSTALL += video-codecs
+video-codecs: ## Install RPM Fusion multimedia codecs and hardware video drivers
 video-codecs: /etc/yum.repos.d/rpmfusion-free.repo \
 	/etc/yum.repos.d/rpmfusion-nonfree.repo \
-	/etc/yum.repos.d/fedora-cisco-openh264.repo
-	@sudo dnf -y swap --allowerasing ffmpeg-free ffmpeg
-	@sudo dnf -y --setopt=strict=0 install \
-		gstreamer{1,}-{ffmpeg,libav,vaapi,plugins-{good,ugly,bad{,-free,-nonfree,-freeworld,-extras}}}
-	@sudo dnf -y install *openh264
-	@sudo dnf -y install @multimedia --setopt="install_weak_deps=False" --exclude=PackageKit-gstreamer-plugin
+	/etc/yum.repos.d/fedora-cisco-openh264.repo | crudini
+	@_openh264_repo=/etc/yum.repos.d/fedora-cisco-openh264.repo
+	@if [ "$$(crudini --get "$${_openh264_repo}" fedora-cisco-openh264 enabled 2>/dev/null)" != "1" ]; then
+	@	sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1
+	@fi
+	@if rpm -q ffmpeg-free >/dev/null 2>&1; then
+	@	sudo dnf -y swap --allowerasing ffmpeg-free ffmpeg
+	@else
+	@	$(call dnf,ffmpeg)
+	@fi
+	@sudo dnf -y --skip-unavailable install \
+		gstreamer1-plugin-libav \
+		gstreamer1-plugins-good \
+		gstreamer1-plugins-ugly \
+		gstreamer1-plugins-bad-free \
+		gstreamer1-plugins-bad-freeworld \
+		gstreamer1-plugins-bad-free-extras \
+		openh264 mozilla-openh264 gstreamer1-plugin-openh264
+	@$(if $(FORCE), \
+		sudo dnf -y group install multimedia --setopt=install_weak_deps=False --exclude=PackageKit-gstreamer-plugin, \
+		dnf group list --installed --hidden | grep -q '^multimedia[[:space:]]' || \
+			sudo dnf -y group install multimedia --setopt=install_weak_deps=False --exclude=PackageKit-gstreamer-plugin)
 
 INSTALL += google-chrome
 google-chrome: /etc/yum.repos.d/google-chrome.repo
@@ -405,9 +418,6 @@ google-chrome: /etc/yum.repos.d/google-chrome.repo
 INSTALL += vivaldi-bin
 vivaldi-bin: /etc/yum.repos.d/vivaldi-fedora.repo
 	@$(call dnf,vivaldi-stable)
-
-INSTALL += vivaldi
-vivaldi: vivaldi-bin $(VIVALDI_CONF_FILES)
 
 INSTALL += opera
 opera: /etc/yum.repos.d/opera.repo
@@ -419,7 +429,7 @@ keybase: /etc/yum.repos.d/keybase.repo
 
 INSTALL += arduino
 arduino: flatpak
-	@flatpak -y --user install cc.arduino.arduinoide cc.arduino.IDE2
+	@flatpak -y --user install cc.arduino.IDE2
 	@sudo usermod -aG dialout,tty,lock '$(USER)'
 
 INSTALL += code
@@ -441,27 +451,49 @@ tuned-ppd: | tuned
 	@$(call dnf,$@)
 	@sudo systemctl enable --now tuned
 	@sudo systemctl enable --now $@
-	@sudo tuned-adm profile $(shell tuned-adm recommend)
+	@sudo tuned-adm profile "$$(tuned-adm recommend)"
 
 INSTALL += pass
 pass: | git
 	@$(call dnf,$@)
 	@install -d $(HOME)/.password-store
 
+EXT_PASS := symlink.bash age.bash ln.bash file.bash update.bash tessen.bash meta.bash
+EXT_PASS_FILES := $(addprefix $(PASS_EXT)/,$(EXT_PASS))
+EXT_PASS_COMPLETIONS := $(addprefix $(XDG_DATA_HOME)/bash-completion/completions/pass-,ln update tessen meta)
+
 INSTALL += pass-extensions
-pass-extensions: | pass pass-otp pass-audit $(EXT_PASS_FILES)
+pass-extensions: ## Install password-store CLI extensions
+pass-extensions: | pass pass-otp pass-audit $(EXT_PASS_FILES) $(EXT_PASS_COMPLETIONS)
+
+AUTHSELECT_FEATURES := with-ecryptfs with-fingerprint with-pam-u2f without-nullok
 
 INSTALL += authselect
 authselect: | pam-u2f ecryptfs-utils
-	@# FIXME: add check if all settings are applied already
 	@$(call dnf,$@)
-	@authselect check \
-		&& sudo authselect select sssd with-ecryptfs with-fingerprint with-pam-u2f without-nullok -b \
-		|| $(call log,$(ERR),"Current authselect configuration is NOT valid. Aborting to avoid more damage.");
+	@if ! authselect check >/dev/null 2>&1; then
+	@	$(call log,$(ERR),"Current authselect configuration is NOT valid. Aborting to avoid more damage.")
+	@	exit 1
+	@fi
+	@_profile="$$(authselect current --raw 2>/dev/null | awk '{print $$1}')"
+	@if [ "$${_profile}" != "sssd" ]; then
+	@	sudo authselect select sssd $(AUTHSELECT_FEATURES) -b
+	@else
+	@	_changed=false
+	@	for _feat in $(AUTHSELECT_FEATURES); do
+	@		if ! authselect is-feature-enabled "$${_feat}" >/dev/null 2>&1; then
+	@			sudo authselect enable-feature "$${_feat}" -b
+	@			_changed=true
+	@		fi
+	@	done
+	@	if [ -n "$(FORCE)" ] && [ "$${_changed}" = false ]; then
+	@		sudo authselect apply-changes -b
+	@	fi
+	@fi
 
 INSTALL += pip
-pip: | python3 python3-pip
-	@python -m $@ install --upgrade $@
+pip: | python3
+	@$(call dnf,python3-pip)
 
 INSTALL += smartmontools
 smartmontools:
@@ -470,10 +502,25 @@ smartmontools:
 
 INSTALL += obsidian
 obsidian: | flatpak
-	#@flatpak install md.obsidian.Obsidian - disabled for now to keep current locked version
+	@if ! flatpak info --system md.obsidian.Obsidian >/dev/null 2>&1; then
+	@	if [ -s "$(OBSIDIAN_BUNDLE_DIR)/obsidian-app.flatpak" ] && \
+			[ -s "$(OBSIDIAN_BUNDLE_DIR)/freedesktop-platform-22.08.flatpak" ]; then
+	@		for _b in freedesktop-platform-22.08 freedesktop-gl-22.08 freedesktop-gl-22.08-extra \
+				freedesktop-vaapi-22.08 freedesktop-openh264-2.2.0 obsidian-app; do
+	@			if [ -s "$(OBSIDIAN_BUNDLE_DIR)/$${_b}.flatpak" ]; then
+	@				sudo flatpak install -y --system --bundle "$(OBSIDIAN_BUNDLE_DIR)/$${_b}.flatpak"
+	@			fi
+	@		done
+	@	else
+	@		$(call log,$(WARN),"[INSTALL ] Obsidian: Offline bundles missing in $(OBSIDIAN_BUNDLE_DIR); skipping.")
+	@	fi
+	@fi
+	@if ! flatpak mask --system | grep -Fxq 'md.obsidian.Obsidian'; then
+	@	sudo flatpak mask --system md.obsidian.Obsidian
+	@fi
 
 INSTALL += steam
-steam: | flatpak steam-devices kernel-modules-extra lsb_release /etc/yum.repos.d/rpmfusion-nonfree.repo
+steam: | flatpak steam-devices kernel-modules-extra /etc/yum.repos.d/rpmfusion-nonfree.repo
 	@flatpak install -y --user flathub com.valvesoftware.Steam \
 		com.valvesoftware.Steam.CompatibilityTool.Proton \
 		com.valvesoftware.Steam.Utility.gamescope \
@@ -481,20 +528,22 @@ steam: | flatpak steam-devices kernel-modules-extra lsb_release /etc/yum.repos.d
 	@flatpak override --user --filesystem=/run/udev:ro --device=all com.valvesoftware.Steam
 
 INSTALL += logrotate
-logrotate: /etc/logrotate.d/dnf
+logrotate:
 	@$(call dnf,$@)
 	@sudo systemctl enable --now $@.timer
 
 .PHONY: browserpass-bin
-browserpass-bin: git make coreutils golang
+browserpass-bin: | git coreutils golang
 	@$(call clone,browserpass-native.git)
 	@make -C $(DOTHOME_OPT)/browserpass-native.git browserpass configure
 	@sudo make -C $(DOTHOME_OPT)/browserpass-native.git install
 	@make -C $(DOTHOME_OPT)/browserpass-native.git hosts-chrome-user hosts-firefox-user hosts-vivaldi-user \
 		policies-chrome-user policies-vivaldi-user
+	@make -C $(DOTHOME_OPT)/browserpass-native.git clean
 
 INSTALL += browserpass
-browserpass: | pass pass-extensions $(PASS_HOME)/.browserpass.json browserpass-bin clean-browserpass
+browserpass: ## Build and configure Browserpass host
+browserpass: | pass pass-extensions $(PASS_HOME)/.browserpass.json browserpass-bin
 
 INSTALL += geoclue2
 geoclue2: /etc/geoclue/geoclue.conf | crudini
@@ -505,10 +554,15 @@ geoclue2: /etc/geoclue/geoclue.conf | crudini
 
 INSTALL += proton-mail-bridge
 proton-mail-bridge: $(PASS_HOME)/.gitignore | pass
-	@sudo dnf -y install https://proton.me/download/bridge/protonmail-bridge-3.13.0-1.x86_64.rpm
-	@if ! grep -q 'protonmail-credentials' $<; then \
-		echo 'protonmail-credentials' >> $<; \
-		echo 'docker-credential-helpers' >> $<; fi
+	@if [ -n "$(FORCE)" ] || ! rpm -q protonmail-bridge >/dev/null 2>&1; then
+	@	sudo dnf -y install https://proton.me/download/bridge/protonmail-bridge-3.13.0-1.x86_64.rpm
+	@fi
+	@if ! grep -q 'protonmail-credentials' $<; then
+	@	echo 'protonmail-credentials' >> $<
+	@	echo 'docker-credential-helpers' >> $<
+	@fi
+
+EDITORS := /usr/bin/vi /usr/bin/nano /usr/bin/micro
 
 INSTALL += editor-alternatives
 editor-alternatives: micro
@@ -522,6 +576,7 @@ firewall-profiles:
 # - find a way to assign firewall profile to an interface
 
 INSTALL += backup-services
+backup-services: ## Install Restic user services and enable stats units
 backup-services: rclone | $(XDG_CONFIG_HOME)/systemd/user/restic-backup@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-stats@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-check@.service \
@@ -550,7 +605,15 @@ usbguard-bin:
 	@$(call dnf,usbguard)
 
 INSTALL += usbguard
-usbguard: | usbguard-bin usbguard-selinux usbguard-notifier usbguard-dbus /etc/polkit-1/rules.d/70-allow-usbguard.rules
+usbguard: ## Install and enable USBGuard device policy daemon
+usbguard: /etc/usbguard/rules.conf /etc/polkit-1/rules.d/70-allow-usbguard.rules \
+	| usbguard-bin usbguard-selinux usbguard-notifier usbguard-dbus
+	@if [ ! -s $< ]; then
+	@	sudo install -m 600 -ZD $(DF_FSETC)/usbguard/rules.conf $<
+	@fi
+	@sudo systemctl enable --now usbguard.service
+	@sudo systemctl enable --now usbguard-dbus.service
+	@systemctl --user enable --now usbguard-notifier.service
 
 INSTALL += rasdaemon
 rasdaemon:
@@ -558,12 +621,25 @@ rasdaemon:
 	@sudo systemctl enable --now $@
 
 INSTALL += jre
-jre: java-21-openjdk
-	@sudo alternatives --set java /usr/lib/jvm/$</bin/java
+jre: java-25-openjdk
+	@if [ "$$(readlink -f /etc/alternatives/java 2>/dev/null)" != "$$(readlink -f /usr/lib/jvm/$</bin/java)" ]; then
+	@	sudo alternatives --set java /usr/lib/jvm/$</bin/java
+	@fi
 
 INSTALL += kse
-kse: | jre
-	@$(call dnf,https://github.com/kaikramer/keystore-explorer/releases/download/v5.6.0/kse-5.6.0-1.noarch.rpm)
+kse: | jre curl jq
+	@if [ -n "$(FORCE)" ] || ! rpm -q kse >/dev/null 2>&1; then
+	@	_api="https://api.github.com/repos/kaikramer/keystore-explorer/releases/latest"
+	@	_url="$$(curl -fsSL "$${_api}" 2>/dev/null | \
+			jq -r '.assets[] | select(.name | endswith(".noarch.rpm")) | .browser_download_url' | head -n 1 || true)"
+	@	if [ -z "$${_url}" ]; then
+	@		_tag="$$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+				https://github.com/kaikramer/keystore-explorer/releases/latest | sed 's#.*/##')"
+	@		_ver="$${_tag#v}"
+	@		_url="https://github.com/kaikramer/keystore-explorer/releases/download/$${_tag}/kse-$${_ver}-1.noarch.rpm"
+	@	fi
+	@	sudo dnf -y install "$${_url}"
+	@fi
 
 INSTALL += intellij-idea-community
 intellij-idea-community: | snapd
@@ -571,9 +647,12 @@ intellij-idea-community: | snapd
 
 INSTALL += vlc
 vlc:
-	@sudo dnf -y install @vlc vlc-plugin*
+	@$(if $(FORCE), \
+		sudo dnf -y install @vlc 'vlc-plugin*', \
+		dnf group list --installed --hidden | grep -q '^vlc[[:space:]]' || sudo dnf -y install @vlc 'vlc-plugin*')
 
 INSTALL += syncthing
+syncthing: ## Install and enable Syncthing bound to ~/Private
 syncthing: $(XDG_CONFIG_HOME)/systemd/user/syncthing.service.d/override.conf
 	@$(call dnf,$@)
 	@systemctl --user -q enable $@
@@ -587,7 +666,7 @@ dnf-upgrade: dnf-plugins dnf-settings
 
 # Speed up the initial run by installing all RPM packages in one go
 .PHONY: install-all-rpm-packages
-install-all-rpm-packages: dnf-upgrade
+install-all-rpm-packages: dnf-upgrade ## Batch-install all configured DNF, plugin, and font packages
 	@sudo dnf -y install $(PKG_RPM) $(EXT_DNF) $(PKG_FONT)
 
 # Bulk package and extension installers
@@ -612,10 +691,15 @@ $(PKG_FLATPAK): | flatpak
 	@flatpak install -y --user $@
 
 INSTALL += install-appimage
-install-appimage: | $(DOTHOME_BIN)/appimage
-	@for app in $(PKG_APPIMAGE); do \
-		$(DOTHOME_BIN)/appimage install "$${app}"; \
-	done
+install-appimage: | $(DOTHOME_BIN)/appimage ## Download and integrate configured AppImage applications
+	@for app in $(PKG_APPIMAGE); do
+	@	_base="$${app##*/}"
+	@	_stem="$${_base%%[-_.]*}"
+	@	_installed="$$(find "$(HOME)/.local/bin/appimage" -maxdepth 1 -type f -iname "*$${_stem}*.appimage" 2>/dev/null)"
+	@	if [ -n "$(FORCE)" ] || [ -z "$${_installed}" ]; then
+	@		$(DOTHOME_BIN)/appimage install --force "$${app}"
+	@	fi
+	@done
 
 INSTALL += $(EXT_VSCODE)
 $(EXT_VSCODE): code
@@ -638,27 +722,16 @@ $(EXT_MICRO): | micro fzf
 # /etc
 #
 
-FILES += $(COPR_BETTER_FONTS_REPO)
-$(COPR_BETTER_FONTS_REPO):
-	@sudo dnf copr enable -y hyperreal/better_fonts
-	@# Delete previously used copr repository (if available)
-	@sudo dnf copr remove -y chriscowleyunix/better_fonts || true
-	@sudo dnf copr remove -y gombosg/better_fonts || true
-
-FILES += /etc/yum.repos.d/docker-ce.repo
-/etc/yum.repos.d/docker-ce.repo: | dnf-plugins
-	@sudo dnf config-manager addrepo --from-repofile=https://download.docker.com/linux/fedora/docker-ce.repo
-
 FILES += /etc/yum.repos.d/google-chrome.repo
 /etc/yum.repos.d/google-chrome.repo: | fedora-workstation-repositories
 
 FILES += /etc/yum.repos.d/vivaldi-fedora.repo
 /etc/yum.repos.d/vivaldi-fedora.repo: | dnf-plugins
-	@sudo dnf config-manager addrepo --from-repofile=https://repo.vivaldi.com/stable/vivaldi-fedora.repo
+	@sudo dnf config-manager addrepo --overwrite --from-repofile=https://repo.vivaldi.com/stable/vivaldi-fedora.repo
 
 FILES += /etc/yum.repos.d/opera.repo
 /etc/yum.repos.d/opera.repo: $(DF_FSETC)/yum.repos.d/opera.repo.template | gettext-envsubst
-	-@sudo rpm --import https://rpm.opera.com/rpmrepo.key
+	@sudo rpm --import https://rpm.opera.com/rpmrepo.key || true
 	@sudo install -d $(@D)
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
 
@@ -670,12 +743,12 @@ FILES += /etc/yum.repos.d/keybase.repo
 FILES += /etc/yum.repos.d/rpmfusion-free.repo
 /etc/yum.repos.d/rpmfusion-free.repo:
 	@$(call dnf,\
-		https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(shell rpm -E %fedora).noarch.rpm)
+		https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(FEDORA_VERSION).noarch.rpm)
 
 FILES += /etc/yum.repos.d/rpmfusion-nonfree.repo
 /etc/yum.repos.d/rpmfusion-nonfree.repo:
 	@$(call dnf,\
-		https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(shell rpm -E %fedora).noarch.rpm)
+		https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(FEDORA_VERSION).noarch.rpm)
 
 FILES += /etc/yum.repos.d/fedora-cisco-openh264.repo
 /etc/yum.repos.d/fedora-cisco-openh264.repo: | dnf-plugins
@@ -757,10 +830,6 @@ FILES += /etc/udev/rules.d/71-gamesir-controllers.rules
 	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
 	@sudo udevadm control --reload-rules && sudo udevadm trigger
 
-FILES += /etc/logrotate.d/dnf
-/etc/logrotate.d/dnf: $(DF_FSETC)/logrotate.d/dnf.template | gettext-envsubst
-	@envsubst '$$TODAY $$USER' < $< | sudo install -m 644 -D /dev/stdin $@
-
 FILES += /etc/NetworkManager/system-connections/wired-home.nmconnection
 /etc/NetworkManager/system-connections/wired-home.nmconnection: \
 		$(DF_FSETC)/NetworkManager/system-connections/wired-home.nmconnection.template \
@@ -783,6 +852,9 @@ FILES += /etc/NetworkManager/system-connections/wired-home.nmconnection
 	@fi
 
 FILES += /etc/NetworkManager/system-connections/wifi-home.nmconnection
+/etc/NetworkManager/system-connections/wifi-home.nmconnection: export HOME_WIFI_SSID := $(HOME_WIFI_SSID)
+/etc/NetworkManager/system-connections/wifi-home.nmconnection: export HOME_WIFI_PASSKEY := $(HOME_WIFI_PASSKEY)
+/etc/NetworkManager/system-connections/wifi-home.nmconnection: export HOME_WIFI_CLONED_MAC := $(HOME_WIFI_CLONED_MAC)
 /etc/NetworkManager/system-connections/wifi-home.nmconnection: \
 		$(DF_FSETC)/NetworkManager/system-connections/wifi-home.nmconnection.template \
 		| gettext-envsubst diffutils
@@ -814,6 +886,29 @@ FILES += /etc/firewalld/zones/home-trusted.xml
 	@	sudo install -m 644 -ZD $< $@
 	@	echo "Detected changes in $(@F). Applying..."
 	@	sudo firewall-cmd --reload
+	@fi
+
+$(DF_FSETC)/usbguard/rules.conf fsroot/etc/usbguard/rules.conf:
+	@if [ ! -s "$@" ] || [ -n "$(filter $(abspath $@),$(abspath $(MAKECMDGOALS)))" ]; then
+	@	if [ ! -s /etc/usbguard/rules.conf ]; then
+	@		$(call log,$(ERR),"[USBGUARD] /etc/usbguard/rules.conf is missing or empty; aborting.")
+	@		exit 1
+	@	fi
+	@	install -d -m 0755 "$(@D)"
+	@	sudo install -p -m 0600 -o "$(USER)" -g "$(USER)" /etc/usbguard/rules.conf "$@"
+	@fi
+
+FILES += /etc/usbguard/rules.conf
+/etc/usbguard/rules.conf: $(DF_FSETC)/usbguard/rules.conf | usbguard-bin diffutils
+	@if sudo cmp -s $< $@ 2>/dev/null; then
+	@	echo "No changes in usbguard/$(@F). Skipping..."
+	@else
+	@	sudo install -d -m 755 $(@D)
+	@	sudo install -m 600 -ZD $< $@
+	@	echo "Detected changes in usbguard/$(@F). Applying..."
+	@	if systemctl -q is-active usbguard.service; then
+	@		sudo systemctl restart usbguard.service
+	@	fi
 	@fi
 
 FILES += /etc/dracut.conf.d/99-space-savings.conf
@@ -901,6 +996,13 @@ $(DOTHOME_BIN)/dell-kvm-switch-input: $(DF_FSHOME)/.home/bin/dell-kvm-switch-inp
 	@ln -svfn $< $@
 	@chmod +x $<
 
+FILES_BACKUP_CONF := $(shell find $(DF_BACKUP_CONF) -type f -print)
+BACKUP_CONF_FILES := $(patsubst $(DF_BACKUP_CONF)/%,$(BACKUP_CONF)/%,$(FILES_BACKUP_CONF))
+FILES += $(BACKUP_CONF_FILES)
+$(BACKUP_CONF_FILES): $(BACKUP_CONF)/%: $(DF_BACKUP_CONF)/%
+	@install -d $(@D)
+	@ln -svfn $< $@
+
 FILES += $(DOTHOME_BIN)/restic-backup
 $(DOTHOME_BIN)/restic-backup: $(DF_FSHOME)/.home/bin/restic-backup | restic jq mosquitto curl libnotify libsecret \
 	gettext-envsubst $(BACKUP_CONF_FILES)
@@ -946,6 +1048,12 @@ $(DOTHOME_BIN)/sync-restic-env-local: $(DF_FSHOME)/.home/bin/sync-restic-env-loc
 	@ln -svfn $< $@
 	@chmod +x $<
 
+FILES += $(DOTHOME_BIN)/sync-to-private
+$(DOTHOME_BIN)/sync-to-private: $(DF_FSHOME)/.home/bin/sync-to-private | coreutils
+	@install -d $(@D)
+	@ln -svfn $< $@
+	@chmod +x $<
+
 FILES += $(XDG_DATA_HOME)/bash-completion/completions/appimage-completion.bash
 $(XDG_DATA_HOME)/bash-completion/completions/appimage-completion.bash: $(DF_FSHOME)/.local/share/bash-completion/completions/appimage-completion.bash
 	@install -d $(@D)
@@ -957,11 +1065,6 @@ $(DOTHOME_BIN)/appimage: $(DF_FSHOME)/.home/bin/appimage | $(XDG_DATA_HOME)/bash
 	@install -d $(@D)
 	@ln -svfn $< $@
 	@chmod +x $<
-
-FILES += $(XDG_CONFIG_HOME)/gtk-2.0/gtkrc
-$(XDG_CONFIG_HOME)/gtk-2.0/gtkrc: $(DF_FSHOME)/.config/gtk-2.0/gtkrc
-	 @install -d $(@D)
-	 @ln -svfn $< $@
 
 FILES += $(XDG_CONFIG_HOME)/gtk-3.0/settings.ini
 $(XDG_CONFIG_HOME)/gtk-3.0/settings.ini: $(DF_FSHOME)/.config/gtk-3.0/settings.ini
@@ -980,6 +1083,11 @@ $(XDG_CONFIG_HOME)/gtk-3.0/bookmarks: $(DF_FSHOME)/.config/gtk-3.0/bookmarks
 
 FILES += $(XDG_CONFIG_HOME)/gtk-4.0/settings.ini
 $(XDG_CONFIG_HOME)/gtk-4.0/settings.ini: $(DF_FSHOME)/.config/gtk-4.0/settings.ini
+	@install -d $(@D)
+	@ln -svfn $< $@
+
+FILES += $(XDG_CONFIG_HOME)/gtk-4.0/gtk.css
+$(XDG_CONFIG_HOME)/gtk-4.0/gtk.css: $(DF_FSHOME)/.config/gtk-4.0/gtk.css
 	@install -d $(@D)
 	@ln -svfn $< $@
 
@@ -1004,8 +1112,10 @@ $(XDG_CONFIG_HOME)/mc/ini: $(DF_FSHOME)/.config/mc/ini | mc
 	@install -d $(@D)
 	@ln -svfn $< $@
 
+FILES_VIVALDI := $(shell find $(DF_VIVALDI_CONF) -type f -print)
+VIVALDI_CONF_FILES := $(patsubst $(DF_VIVALDI_CONF)/%,$(VIVALDI_CONF)/%,$(FILES_VIVALDI))
 FILES += $(VIVALDI_CONF_FILES)
-$(VIVALDI_CONF)/%: $(DF_VIVALDI_CONF)/%
+$(VIVALDI_CONF_FILES): $(VIVALDI_CONF)/%: $(DF_VIVALDI_CONF)/%
 	@install -d $(@D)
 	@ln -svfn $< $@
 
@@ -1019,11 +1129,6 @@ $(XDG_CONFIG_HOME)/glow/glow.yml: $(DF_FSHOME)/.config/glow/glow.yml | glow
 	@install -d $(@D)
 	@ln -svfn $< $@
 
-FILES += $(BACKUP_CONF_FILES)
-$(BACKUP_CONF)/%: $(DF_BACKUP_CONF)/%
-	@install -d $(@D)
-	@ln -svfn $< $@
-
 FILES += $(XDG_CONFIG_HOME)/wget/wgetrc
 $(XDG_CONFIG_HOME)/wget/wgetrc: $(DF_FSHOME)/.config/wget/wgetrc.template | wget $(BASHRCD)/bashrc-xdg gettext-envsubst
 	@install -d $(@D)
@@ -1033,17 +1138,17 @@ $(XDG_CONFIG_HOME)/wget/wgetrc: $(DF_FSHOME)/.config/wget/wgetrc.template | wget
 FILES += $(PASS_HOME)/.gpg-id
 $(PASS_HOME)/.gpg-id: | pass
 	@install -d $(@D)
-	@pass init 8D49EF72
+	@if [ ! -s $@ ]; then pass init 8D49EF72; fi
 
 FILES += $(PASS_HOME)/.gitattributes
 $(PASS_HOME)/.gitattributes: | pass git
 	@install -d $(@D)
-	@pass git init
+	@if [ ! -d $(PASS_HOME)/.git ]; then pass git init; fi
 	@pass git config log.showsignature false
 
 FILES += $(PASS_HOME)/.gitignore
 $(PASS_HOME)/.gitignore: $(DF_FSHOME)/.password-store/.gitignore | pass
-	@install -m 600 -D $< $@
+	@if [ ! -f $@ ]; then install -m 600 -D $< $@; fi
 
 FILES += $(PASS_HOME)/.browserpass.json
 $(PASS_HOME)/.browserpass.json: $(DF_FSHOME)/.password-store/.browserpass.json | pass
@@ -1068,40 +1173,79 @@ $(PASS_EXT)/file.bash: | git pass
 	@install -d $(@D)
 	@ln -svfn $(DOTHOME_OPT)/pass-file.git/file.bash $@
 
+FILES_NERD_FONTS := $(XDG_DATA_HOME)/fonts/NerdFonts/JetBrainsMonoNerdFont-Regular.ttf
+FILES_NERD_FONTS += $(XDG_DATA_HOME)/fonts/NerdFonts/FiraCodeNerdFont-Regular.ttf
+FILES += $(FILES_NERD_FONTS)
+$(FILES_NERD_FONTS) &: | curl bsdtar
+	@install -d $(XDG_DATA_HOME)/fonts/NerdFonts
+	@curl -fsSL "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" | \
+		bsdtar -xv -f - -C $(XDG_DATA_HOME)/fonts/NerdFonts
+	@curl -fsSL "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/FiraCode.zip" | \
+		bsdtar -xv -f - -C $(XDG_DATA_HOME)/fonts/NerdFonts
+	@fc-cache -fv
+
 FILES += $(PASS_EXT)/ln.bash
-$(PASS_EXT)/ln.bash: | git pass
+FILES += $(XDG_DATA_HOME)/bash-completion/completions/pass-ln
+$(PASS_EXT)/ln.bash $(XDG_DATA_HOME)/bash-completion/completions/pass-ln &: | git pass
 	@$(call clone,pass-ln.git)
-	@install -d $(@D)
-	@install -d $(XDG_DATA_HOME)/bash-completion/completions
-	@ln -svfn $(DOTHOME_OPT)/pass-ln.git/pass-ln.bash $@
+	@install -d $(PASS_EXT) $(XDG_DATA_HOME)/bash-completion/completions
+	@ln -svfn $(DOTHOME_OPT)/pass-ln.git/pass-ln.bash $(PASS_EXT)/ln.bash
 	@ln -svfn $(DOTHOME_OPT)/pass-ln.git/pass-ln.bash.completion $(XDG_DATA_HOME)/bash-completion/completions/pass-ln
 
 FILES += $(PASS_EXT)/update.bash
-$(PASS_EXT)/update.bash: | git pass
+FILES += $(XDG_DATA_HOME)/bash-completion/completions/pass-update
+$(PASS_EXT)/update.bash $(XDG_DATA_HOME)/bash-completion/completions/pass-update &: | git pass
 	@$(call clone,pass-update.git)
-	@install -d $(@D)
-	@install -d $(XDG_DATA_HOME)/bash-completion/completions
-	@ln -svfn $(DOTHOME_OPT)/pass-update.git/update.bash $@
+	@install -d $(PASS_EXT) $(XDG_DATA_HOME)/bash-completion/completions
+	@ln -svfn $(DOTHOME_OPT)/pass-update.git/update.bash $(PASS_EXT)/update.bash
 	@ln -svfn $(DOTHOME_OPT)/pass-update.git/share/bash-completion/completions/pass-update \
 		$(XDG_DATA_HOME)/bash-completion/completions/pass-update
 
 FILES += $(PASS_EXT)/tessen.bash
-$(PASS_EXT)/tessen.bash: | git pass
+FILES += $(XDG_DATA_HOME)/bash-completion/completions/pass-tessen
+$(PASS_EXT)/tessen.bash $(XDG_DATA_HOME)/bash-completion/completions/pass-tessen &: | git pass
 	@$(call clone,pass-tessen.git)
-	@install -d $(@D)
-	@install -d $(XDG_DATA_HOME)/bash-completion/completions
-	@ln -svfn $(DOTHOME_OPT)/pass-tessen.git/tessen.bash $@
+	@install -d $(PASS_EXT) $(XDG_DATA_HOME)/bash-completion/completions
+	@ln -svfn $(DOTHOME_OPT)/pass-tessen.git/tessen.bash $(PASS_EXT)/tessen.bash
 	@ln -svfn $(DOTHOME_OPT)/pass-tessen.git/completion/pass-tessen.bash-completion \
 		$(XDG_DATA_HOME)/bash-completion/completions/pass-tessen
 
 FILES += $(PASS_EXT)/meta.bash
-$(PASS_EXT)/meta.bash: | git pass
+FILES += $(XDG_DATA_HOME)/bash-completion/completions/pass-meta
+$(PASS_EXT)/meta.bash $(XDG_DATA_HOME)/bash-completion/completions/pass-meta &: | git pass
 	@$(call clone,pass-extension-meta.git)
-	@install -d $(@D)
-	@install -d $(XDG_DATA_HOME)/bash-completion/completions
-	@ln -svfn $(DOTHOME_OPT)/pass-extension-meta.git/src/meta.bash $@
+	@install -d $(PASS_EXT) $(XDG_DATA_HOME)/bash-completion/completions
+	@ln -svfn $(DOTHOME_OPT)/pass-extension-meta.git/src/meta.bash $(PASS_EXT)/meta.bash
 	@ln -svfn $(DOTHOME_OPT)/pass-extension-meta.git/completion/pass-meta.bash.completion \
- 		$(XDG_DATA_HOME)/bash-completion/completions/pass-meta
+		$(XDG_DATA_HOME)/bash-completion/completions/pass-meta
+
+OBSIDIAN_BUNDLE_DIR ?= $(XDG_DOWNLOAD_DIR)/obsidian
+OBSIDIAN_BUNDLES := $(OBSIDIAN_BUNDLE_DIR)/obsidian-app.flatpak
+OBSIDIAN_BUNDLES += $(OBSIDIAN_BUNDLE_DIR)/freedesktop-platform-22.08.flatpak
+$(OBSIDIAN_BUNDLES) &:
+	@if [ ! -d "$(XDG_DOWNLOAD_DIR)" ]; then
+	@	$(call log,$(WARN),"[BACKUP  ] Obsidian Flatpak: $(XDG_DOWNLOAD_DIR) unavailable; skipping bundle export.")
+	@elif ! flatpak info --system md.obsidian.Obsidian >/dev/null 2>&1; then
+	@	$(call log,$(WARN),"[BACKUP  ] Obsidian Flatpak: System app not installed; skipping bundle export.")
+	@else
+	@	$(call log,$(INFO),"[BACKUP  ] Obsidian Flatpak: Exporting offline bundles...")
+	@	install -d -m 0700 "$(OBSIDIAN_BUNDLE_DIR)"
+	@	flatpak build-bundle /var/lib/flatpak/repo "$(OBSIDIAN_BUNDLE_DIR)/obsidian-app.flatpak" \
+			md.obsidian.Obsidian stable
+	@	flatpak build-bundle --runtime /var/lib/flatpak/repo \
+			"$(OBSIDIAN_BUNDLE_DIR)/freedesktop-platform-22.08.flatpak" org.freedesktop.Platform 22.08
+	@	for _ext in "GL.default:22.08:freedesktop-gl-22.08" \
+			"GL.default:22.08-extra:freedesktop-gl-22.08-extra" \
+			"VAAPI.Intel:22.08:freedesktop-vaapi-22.08" \
+			"openh264:2.2.0:freedesktop-openh264-2.2.0"; do
+	@		IFS=: read -r _id _br _out <<< "$${_ext}"
+	@		if flatpak info --system --runtime "org.freedesktop.Platform.$${_id}//$${_br}" >/dev/null 2>&1; then
+	@			flatpak build-bundle --runtime /var/lib/flatpak/repo \
+					"$(OBSIDIAN_BUNDLE_DIR)/$${_out}.flatpak" "org.freedesktop.Platform.$${_id}" "$${_br}"
+	@		fi
+	@	done
+	@	$(call log,$(INFO),"[BACKUP  ] Obsidian Flatpak: Complete")
+	@fi
 
 FILES += $(XDG_DATA_HOME)/python/history
 $(XDG_DATA_HOME)/python/history: $(BASHRCD)/bashrc-xdg
@@ -1197,7 +1341,7 @@ $(XDG_CONFIG_HOME)/systemd/user/network-check.service: $(DF_FSHOME)/.config/syst
 	| $(XDG_CONFIG_HOME)/systemd/user/network-online.target \
 	NetworkManager \
 	gettext-envsubst
-	@envsubst '$$TODAY $$USER $$BACKUP_HOST' < $< | install -m 644 -D /dev/stdin $@
+	@BACKUP_HOST='$(BACKUP_HOST)' envsubst '$$TODAY $$USER $$BACKUP_HOST' < $< | install -m 644 -D /dev/stdin $@
 	@systemd-analyze verify $@
 	@systemctl --user daemon-reload
 	@systemctl --user enable --now $(@F)
@@ -1205,13 +1349,13 @@ $(XDG_CONFIG_HOME)/systemd/user/network-check.service: $(DF_FSHOME)/.config/syst
 FILES += $(NVM_DIR)/nvm.sh
 $(NVM_DIR)/nvm.sh: | curl
 	@install -d $(NVM_DIR)
-	@PROFILE=/dev/null bash -c 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash'
+	@PROFILE=/dev/null bash -c 'curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash'
 
 FILES += $(XDG_CONFIG_HOME)/systemd/user/syncthing.service.d/override.conf
 $(XDG_CONFIG_HOME)/systemd/user/syncthing.service.d/override.conf: \
 	$(DF_FSHOME)/.config/systemd/user/syncthing.service.d/override.conf.template \
 	| gettext-envsubst
-	@envsubst '$$TODAY $$USER $$PRIVATE_MOUNT' < $< | install -m 644 -D /dev/stdin $@
+	@PRIVATE_MOUNT='$(PRIVATE_MOUNT)' envsubst '$$TODAY $$USER $$PRIVATE_MOUNT' < $< | install -m 644 -D /dev/stdin $@
 	@systemctl --user daemon-reload
 	@if systemctl --user -q is-enabled syncthing.service 2>/dev/null; then
 	@	systemctl --user -q reenable syncthing.service
@@ -1250,19 +1394,21 @@ patch-local-rtc:
 ##@ Provisioning
 
 SETUP += setup-ecryptfs
-setup-ecryptfs: ecryptfs-utils authselect
+setup-ecryptfs: ecryptfs-utils authselect ## Set up encrypted ~/Private storage via eCryptfs
 	@ecryptfs-setup-private
 
 SETUP += setup-auth-keys
-setup-auth-keys: pam-u2f pamu2fcfg authselect
+setup-auth-keys: pam-u2f pamu2fcfg authselect ## Configure PAM U2F hardware authentication key permissions
 	@# TODO: add implementation
 	@# Fix for the journal warning:
 	@# "Permissions 0664 for '/home/user/.config/Yubico/u2f_keys' are too open. Please change the file mode bits to
 	@# 0644 or more restrictive. This may become an error in the future!"
-	@chmod 0644 $(HOME)/.config/Yubico/u2f_keys
+	@if [ -f "$(HOME)/.config/Yubico/u2f_keys" ]; then
+	@	chmod 0644 "$(HOME)/.config/Yubico/u2f_keys"
+	@fi
 
 SETUP += setup-mok-keys
-setup-mok-keys: /etc/pki/akmods/certs/public_key.der
+setup-mok-keys: /etc/pki/akmods/certs/public_key.der ## Enroll akmods Secure Boot MOK signing certificate
 	@if [[ "$$(sudo mokutil --test-key $< 2>&1)" =~ "is not enrolled" ]]; then
 	@	sudo mokutil --import $<
 	@	sudo mokutil --list-new
@@ -1270,17 +1416,9 @@ setup-mok-keys: /etc/pki/akmods/certs/public_key.der
 	@	$(call log,$(WARN),"Warning: You must restart ASAP to run MOK manager")
 	@fi
 
-SETUP += setup-usbguard
-setup-usbguard: | usbguard usbguard-notifier usbguard-dbus
-	@sudo sh -c 'usbguard generate-policy > /etc/usbguard/rules.conf'
-	@sudo chmod 600 /etc/usbguard/rules.conf
-	@sudo systemctl enable --now usbguard.service
-	@sudo systemctl enable --now usbguard-dbus.service
-	@systemctl --user enable --now usbguard-notifier.service
-
 # Initial setup to detect which sensors can be reported
 SETUP += setup-lm-sensors
-setup-lm-sensors: /etc/sysconfig/lm_sensors
+setup-lm-sensors: /etc/sysconfig/lm_sensors ## Detect hardware temperature and fan sensors
 
 /etc/sysconfig/lm_sensors: | lm_sensors
 	@sudo sensors-detect
@@ -1291,6 +1429,9 @@ setup-lm-sensors: /etc/sysconfig/lm_sensors
 #
 
 ##@ Maintenance
+
+BACKUP += backup-obsidian
+backup-obsidian: $(OBSIDIAN_BUNDLES) ## Export offline Flatpak bundles for locked Obsidian release
 
 define restic-backup-rule-set
 # Target called by a systemd service to execute a backup using the specific backup configuration and restic environment
@@ -1304,7 +1445,9 @@ stats-restic-$(1)-$(2)-no-deps:
 	@$(DOTHOME_BIN)/restic-stats --backup-conf-name "$(1)" --env-file "$(DOTHOME_BACKUP)/.env.restic.$(2)"
 
 BACKUP += backup-$(1)-$(2)
-backup-$(1)-$(2): $(DOTHOME_BACKUP)/.conf.backup.$(1) $(DOTHOME_BACKUP)/.env.restic.$(2) $(DOTHOME_BIN)/restic-backup $(DOTHOME_BIN)/restic-stats backup-restic-$(1)-$(2)-no-deps
+backup-$(1)-$(2): $(DOTHOME_BACKUP)/.conf.backup.$(1) $(DOTHOME_BACKUP)/.env.restic.$(2) \
+	$(DOTHOME_BIN)/restic-backup $(DOTHOME_BIN)/restic-stats backup-restic-$(1)-$(2)-no-deps
+	@$(DOTHOME_BIN)/restic-stats --backup-conf-name "$(1)" --env-file "$(DOTHOME_BACKUP)/.env.restic.$(2)"
 endef
 
 # Generate dynamic backup rules for every pair of backup config and environment (e.g. <conf>-<env>)
@@ -1318,6 +1461,7 @@ define restic-check-rule-set
 check-restic-$(1)-no-deps:
 	@$(DOTHOME_BIN)/restic-check --env-file "$(DOTHOME_BACKUP)/.env.restic.$(1)"
 
+.PHONY: check-restic-$(1)
 check-restic-$(1): $(DOTHOME_BIN)/restic-check check-restic-$(1)-no-deps
 endef
 
@@ -1326,7 +1470,7 @@ $(foreach env, $(ENV_BACKUP),\
 	$(eval $(call restic-check-rule-set,$(env))))
 
 BACKUP += backup-pass
-backup-pass: git pass pass-extensions
+backup-pass: git pass pass-extensions ## Push local password-store Git repository to origin
 	@pass git push -u origin master
 
 ########################################################################################################################
@@ -1342,42 +1486,50 @@ do-update-dnf: check-release-eol
 	@sudo dnf update --refresh
 
 UPDATE += update-dnf
-update-dnf: do-update-dnf check-dnf-needs-restarting
+update-dnf: do-update-dnf check-dnf-needs-restarting ## Upgrade DNF system packages and check required restarts
 
 UPDATE += update-check-rpmconf
-update-check-rpmconf: rpmconf | update-dnf
-	@if ! sudo $^ -at >/dev/null 2>&1; then
+update-check-rpmconf: | update-dnf ## Warn when unmerged .rpmnew/.rpmsave config files exist
+	@if ! sudo rpmconf -at >/dev/null 2>&1; then
 	@	$(call log,$(WARN),"[UPDATE  ] RPM Configs: Unmerged files found. Use 'make check-rpmconf' to review.")
 	@fi
 
 UPDATE += update-flatpak
-update-flatpak: flatpak
+update-flatpak: ## Update system and user Flatpak applications
 	@$(call log,$(INFO),"[UPDATE  ] Flatpak Apps: Running...")
-	@$^ update -y --noninteractive
-	@$^ update -y --user --noninteractive
+	@sudo flatpak --system update -y --noninteractive
+	@flatpak --user update -y --noninteractive
 	@$(call log,$(INFO),"[UPDATE  ] Flatpak Apps: Complete")
 
 UPDATE += update-snap
-update-snap: snap
+update-snap: ## Refresh installed Snap packages
 	@$(call log,$(INFO),"[UPDATE  ] Snap Apps: Running...")
-	@sudo $^ refresh && $(call log,$(INFO),"[UPDATE  ] Snap Apps: Complete") || $(call log,$(ERR),"[UPDATE  ] Snap Apps: Failed")
+	@if sudo snap refresh; then
+	@	$(call log,$(INFO),"[UPDATE  ] Snap Apps: Complete")
+	@else
+	@	$(call log,$(ERR),"[UPDATE  ] Snap Apps: Failed")
+	@fi
 
 UPDATE += update-appimage
-update-appimage: $(DOTHOME_BIN)/appimage
+update-appimage: $(DOTHOME_BIN)/appimage ## Update all installed AppImage applications
 	@$(call log,$(INFO),"[UPDATE  ] AppImages: Running...")
-	@$^ update-all && $(call log,$(INFO),"[UPDATE  ] AppImages: Complete") || $(call log,$(ERR),"[UPDATE  ] AppImages: Failed")
+	@if $< update-all; then
+	@	$(call log,$(INFO),"[UPDATE  ] AppImages: Complete")
+	@else
+	@	$(call log,$(ERR),"[UPDATE  ] AppImages: Failed")
+	@fi
 
 UPDATE += update-micro-plugins
-update-micro-plugins: micro
+update-micro-plugins: ## Update installed micro editor plugins
 	@$(call log,$(INFO),"[UPDATE  ] Micro Plugins: Running...")
-	@$(foreach plugin,$(EXT_MICRO),$$(command -v $^) -plugin update $(subst micro_,,$(plugin));)$(NEWLINE)
+	@$(foreach plugin,$(EXT_MICRO),micro -plugin update $(subst micro_,,$(plugin));)$(NEWLINE)
 	@$(call log,$(INFO),"[UPDATE  ] Micro Plugins: Complete")
 
 UPDATE += update-browserpass
-update-browserpass: browserpass-bin
+update-browserpass: browserpass-bin ## Rebuild and update Browserpass native binary
 
 UPDATE += update-firmware
-update-firmware: | fwupd
+update-firmware: ## Refresh LVFS metadata and apply fwupd firmware updates
 	@$(call log,$(INFO),"[UPDATE  ] Firmware: Running...")
 	@fwupdmgr get-updates --force || true
 	@fwupdmgr update || true
@@ -1391,34 +1543,37 @@ update-firmware: | fwupd
 ##@ Maintenance
 
 CLEAN += clean-dnf
-clean-dnf:
+clean-dnf: ## Clear cached DNF metadata and packages
 	@sudo dnf clean all
 
 CLEAN += clean-packages
-clean-packages: | dnf-plugins
-	@sudo dnf autoremove
+clean-packages: ## Autoremove unused dependencies and retired Fedora packages
+	@sudo dnf -y autoremove
 	@sudo remove-retired-packages
 
 CLEAN += clean-journal
-clean-journal:
+clean-journal: ## Rotate systemd journals and vacuum logs to 500M
 	@sudo journalctl --rotate
 	@sudo journalctl --vacuum-size=500M
 
 CLEAN += clean-docker
-clean-docker: | docker
-	@$(DOCKER_CMD) system prune
+clean-docker: ## Prune unused Podman containers, networks, and images
+	@$(DOCKER_CMD) system prune -f
 
 CLEAN += clean-flatpak
-clean-flatpak: | flatpak
-	@flatpak uninstall --unused
+clean-flatpak: ## Remove unused system and user Flatpak runtimes
+	@sudo flatpak --system uninstall -y --unused
+	@flatpak --user uninstall -y --unused
 
 CLEAN += clean-snap
-clean-snap: | snap
-	-@LANG=C snap list --all | awk '/disabled/{print $$1" --revision "$$3}' | xargs -rn3 sudo snap remove
+clean-snap: ## Remove disabled old Snap package revisions
+	@LANG=C snap list --all | awk '/disabled/{print $$1" --revision "$$3}' | xargs -rn3 sudo snap remove || true
 
 CLEAN += clean-browserpass
-clean-browserpass: | make
-	@make -C $(DOTHOME_OPT)/browserpass-native.git clean
+clean-browserpass: ## Clean Browserpass build artifacts
+	@if [ -d "$(DOTHOME_OPT)/browserpass-native.git" ]; then
+	@	make -C "$(DOTHOME_OPT)/browserpass-native.git" clean
+	@fi
 
 ########################################################################################################################
 #
@@ -1432,7 +1587,7 @@ clean-browserpass: | make
 # Security and OS
 
 CHECK += check-release-eol
-check-release-eol: /etc/os-release
+check-release-eol: /etc/os-release ## Check whether current Fedora release has reached EOL
 	@if [ "$(OS_RELEASE_EOL)" \< "$$(date +%Y-%m-%d)" ]; then
 	@	$(call log,$(ERR),"[SECURITY] OS Support EOL: CRITICAL (Ended $(OS_RELEASE_EOL)). Update ASAP!")
 	@else
@@ -1440,7 +1595,7 @@ check-release-eol: /etc/os-release
 	@fi
 
 CHECK += check-security-updates
-check-security-updates:
+check-security-updates: ## Check for pending DNF security advisories
 	@if sudo dnf -q check-update --security >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[SECURITY] DNF Updates: OK (No security updates pending)")
 	@else
@@ -1448,8 +1603,9 @@ check-security-updates:
 	@fi
 
 CHECK += check-cpu-vulnerabilities
-check-cpu-vulnerabilities:
-	@VULNS=$$(grep -r . /sys/devices/system/cpu/vulnerabilities/ | grep -v -E 'Not affected|Mitigation' | wc -l)
+check-cpu-vulnerabilities: ## Check kernel mitigations for CPU vulnerabilities
+	@VULNS=$$( { grep -r . /sys/devices/system/cpu/vulnerabilities/ | \
+		grep -Ev 'Not affected|Mitigation' || true; } | wc -l)
 	@if [ $$VULNS -gt 0 ]; then
 	@	$(call log,$(WARN),"[SECURITY] CPU Vulnerabilities: WARN (Unmitigated vulnerabilities found)")
 	@else
@@ -1457,39 +1613,49 @@ check-cpu-vulnerabilities:
 	@fi
 
 CHECK += check-fwupd-security
-check-fwupd-security: | fwupd
-	@if sudo fwupdmgr security --force >/dev/null 2>&1; then
+check-fwupd-security: ## Audit host firmware security level via fwupdmgr
+	@if command -v fwupdmgr >/dev/null 2>&1 && sudo fwupdmgr security --force >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[SECURITY] Firmware Security: OK")
 	@else
 	@	$(call log,$(WARN),"[SECURITY] Firmware Security: WARN (Run 'fwupdmgr security' for details)")
 	@fi
 
 CHECK += check-firewalld-config
-check-firewalld-config:
+check-firewalld-config: ## Validate permanent firewalld configuration syntax
 	@if sudo firewall-cmd --check-config >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[SECURITY] Firewalld Config: OK")
 	@else
 	@	$(call log,$(ERR),"[SECURITY] Firewalld Config: ERR (Configuration contains errors)")
 	@fi
 
+CHECK += check-usbguard
+check-usbguard: ## Verify USBGuard daemon status and rules.conf sync
+	@if ! systemctl -q is-active usbguard.service || [ ! -s /etc/usbguard/rules.conf ]; then
+	@	$(call log,$(ERR),"[SECURITY] USBGuard: ERR (Service inactive or rules.conf empty)")
+	@elif sudo cmp -s "$(DF_FSETC)/usbguard/rules.conf" /etc/usbguard/rules.conf 2>/dev/null; then
+	@	$(call log,$(INFO),"[SECURITY] USBGuard: OK")
+	@else
+	@	$(call log,$(WARN),"[SECURITY] USBGuard: WARN (Rules differ; run 'make -B fsroot/etc/usbguard/rules.conf')")
+	@fi
+
 CHECK += check-ssh
-check-ssh: | ssh-audit
-	@if ssh-audit localhost >/dev/null 2>&1; then
+check-ssh: ## Audit local SSH server configuration with ssh-audit
+	@if command -v ssh-audit >/dev/null 2>&1 && ssh-audit localhost >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[SECURITY] SSH Audit: OK")
 	@else
 	@	$(call log,$(WARN),"[SECURITY] SSH Audit: WARN (Potential vulnerabilities found)")
 	@fi
 
 CHECK += check-ecryptfs
-check-ecryptfs: | ecryptfs-utils
-	@if ecryptfs-verify -p >/dev/null 2>&1; then
+check-ecryptfs: ## Verify eCryptfs ~/Private configuration
+	@if command -v ecryptfs-verify >/dev/null 2>&1 && ecryptfs-verify -p >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[SECURITY] eCryptfs Verify: OK")
 	@else
 	@	$(call log,$(WARN),"[SECURITY] eCryptfs Verify: WARN (Configuration issues found)")
 	@fi
 
 CHECK += check-root-ca
-check-root-ca: | curl openssl
+check-root-ca: ## Verify internal Root CA trust, expiry, and Step-CA health
 	@if openssl x509 -in "$(ROOT_CA_V2_ANCHOR)" -outform der 2>/dev/null | openssl dgst -sha256 | \
 		grep -Fq "$(HOMELAB_ROOT_CA_SHA256)" && \
 		openssl x509 -noout -checkend 7776000 -in "$(ROOT_CA_V2_ANCHOR)" >/dev/null 2>&1 && \
@@ -1503,8 +1669,8 @@ check-root-ca: | curl openssl
 # Hardware and storage (high priority)
 
 CHECK += check-disks-health
-check-disks-health: | jq smartmontools
-	@DISKS=$$(lsblk -d -n -p -o NAME | grep -E '^/dev/(sd|nvme)')
+check-disks-health: ## Check NVMe and SATA SMART health status
+	@DISKS=$$(lsblk -d -n -p -o NAME | grep -E '^/dev/(sd|nvme)' || true)
 	@if [ -z "$$DISKS" ]; then
 	@	$(call log,$(WARN),"[HARDWARE] SMART Health: WARN (No disks found)")
 	@else
@@ -1527,15 +1693,15 @@ check-disks-health: | jq smartmontools
 	@fi
 
 CHECK += check-rasdaemon
-check-rasdaemon: | rasdaemon
-	@if sudo ras-mc-ctl --summary | grep -q 'No Memory errors'; then
+check-rasdaemon: ## Check RAS daemon logs for hardware memory errors
+	@if command -v ras-mc-ctl >/dev/null 2>&1 && sudo ras-mc-ctl --summary | grep -q 'No Memory errors'; then
 	@	$(call log,$(INFO),"[HARDWARE] RAS Daemon: OK (No memory errors)")
 	@else
 	@	$(call log,$(WARN),"[HARDWARE] RAS Daemon: WARN (Hardware errors detected)")
 	@fi
 
 CHECK += check-disk-space
-check-disk-space: | duf
+check-disk-space: ## Check mounted filesystems for low disk space warnings
 	@if duf -all | grep -q 'Warning'; then
 	@	$(call log,$(WARN),"[HARDWARE] Disk Space: WARN (Running low on space)")
 	@	duf -all -warnings
@@ -1544,7 +1710,7 @@ check-disk-space: | duf
 	@fi
 
 CHECK += check-docker-disk-usage
-check-docker-disk-usage: | docker
+check-docker-disk-usage: ## Check Podman storage health and disk usage
 	@if $(DOCKER_CMD) system df >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[HARDWARE] Docker Disk: OK")
 	@else
@@ -1554,7 +1720,7 @@ check-docker-disk-usage: | docker
 # System state
 
 CHECK += check-journal
-check-journal:
+check-journal: ## Verify systemd journal file integrity
 	@if journalctl --verify -q >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[SYSTEM  ] Journal Integrity: OK")
 	@else
@@ -1562,17 +1728,33 @@ check-journal:
 	@fi
 
 CHECK += check-dnf-needs-restarting
-check-dnf-needs-restarting:
+check-dnf-needs-restarting: ## Check whether services or kernel require restart
 	@if sudo dnf -q needs-restarting >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[SYSTEM  ] Service Restarts: OK")
 	@else
 	@	$(call log,$(WARN),"[SYSTEM  ] Service Restarts: WARN (Services or kernel need a restart)")
 	@fi
 
+CHECK += check-private-links
+check-private-links: ## Verify $HOME symlinks into encrypted ~/Private storage
+	@if [ ! -x "$(DOTHOME_BIN)/sync-to-private" ]; then
+	@	$(call log,$(ERR),"[SYSTEM  ] Private Links: ERR ($(DOTHOME_BIN)/sync-to-private missing)")
+	@else
+	@	_rc=0
+	@	"$(DOTHOME_BIN)/sync-to-private" --check >/dev/null 2>&1 || _rc=$$?
+	@	if [ "$${_rc}" -eq 0 ]; then
+	@		$(call log,$(INFO),"[SYSTEM  ] Private Links: OK")
+	@	elif [ "$${_rc}" -eq 2 ]; then
+	@		$(call log,$(WARN),"[SYSTEM  ] Private Links: WARN (~/Private is not mounted)")
+	@	else
+	@		$(call log,$(WARN),"[SYSTEM  ] Private Links: WARN (Run 'sync-to-private --check' for details)")
+	@	fi
+	@fi
+
 # Package maintenance
 
 CHECK += check-missing-packages
-check-missing-packages:
+check-missing-packages: ## Verify all configured RPM, plugin, and font packages exist
 	@MISSING=0
 	@for package in $(PKG_RPM) $(EXT_DNF) $(PKG_FONT); do
 	@	rpm -q $$package > /dev/null 2>&1 || MISSING=1
@@ -1584,23 +1766,23 @@ check-missing-packages:
 	@fi
 
 CHECK += check-dnf-autoremove
-check-dnf-autoremove:
-	@if [ $$(sudo dnf list -q --autoremove 2>/dev/null | wc -l) -gt 0 ]; then
+check-dnf-autoremove: ## Check for orphaned RPM dependencies
+	@if [ $$( { sudo dnf list -q --autoremove 2>/dev/null | grep -v '^Autoremove' || true; } | wc -l) -gt 0 ]; then
 	@	$(call log,$(WARN),"[PACKAGE ] Orphaned RPMs: WARN (Packages exist for auto-removal)")
 	@else
 	@	$(call log,$(INFO),"[PACKAGE ] Orphaned RPMs: OK")
 	@fi
 
 CHECK += check-dnf-extras
-check-dnf-extras:
-	@if [ -n "$$(sudo dnf -q list --extras 2>/dev/null)" ]; then
+check-dnf-extras: ## Check for installed RPMs outside configured repositories
+	@if [ -n "$$(sudo dnf -q list --extras 2>/dev/null | grep -v '^Extra' || true)" ]; then
 	@	$(call log,$(WARN),"[PACKAGE ] Extra RPMs: WARN (Untracked packages found)")
 	@else
 	@	$(call log,$(INFO),"[PACKAGE ] Extra RPMs: OK")
 	@fi
 
 CHECK += check-rpmconf
-check-rpmconf: | rpmconf meld
+check-rpmconf: ## Check for unmerged .rpmnew and .rpmsave files
 	@if sudo rpmconf -a -t >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[PACKAGE ] RPM Configs: OK (No unmerged files)")
 	@else
@@ -1608,7 +1790,7 @@ check-rpmconf: | rpmconf meld
 	@fi
 
 CHECK += check-sys-configs
-check-sys-configs: | rpm
+check-sys-configs: ## Verify installed RPM package files via rpm -Va
 	@if sudo rpm -Va >/dev/null 2>&1; then
 	@	$(call log,$(INFO),"[PACKAGE ] RPM Verification: OK")
 	@else
@@ -1623,6 +1805,7 @@ check-sys-configs: | rpm
 ##@ Lifecycle
 
 .PHONY: start-backup-timers
+start-backup-timers: ## Enable and start daily/monthly Restic systemd user timers
 start-backup-timers: $(XDG_CONFIG_HOME)/systemd/user/restic-backup@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-stats@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-check@.service \
@@ -1644,6 +1827,7 @@ start-backup-timers: $(XDG_CONFIG_HOME)/systemd/user/restic-backup@.service \
 		$(NEWLINE)@systemctl enable --now --user restic-check-monthly@$(env).timer)
 
 .PHONY: stop-backup-timers
+stop-backup-timers: ## Disable and stop all Restic systemd user timers
 stop-backup-timers: $(XDG_CONFIG_HOME)/systemd/user/restic-backup@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-stats@.service \
 	$(XDG_CONFIG_HOME)/systemd/user/restic-check@.service \
@@ -1711,6 +1895,12 @@ nvm: $(NVM_DIR)/nvm.sh
 .PHONY: nodejs
 nodejs: nodejs-lts
 
+.PHONY: fonts-nerd
+fonts-nerd: $(FILES_NERD_FONTS)
+
+.PHONY: vivaldi
+vivaldi: vivaldi-bin $(VIVALDI_CONF_FILES)
+
 ########################################################################################################################
 #
 # Main Targets
@@ -1718,25 +1908,27 @@ nodejs: nodejs-lts
 
 ##@ Bootstrap & General
 
-init: dnf-upgrade install-all-rpm-packages files install patch start-backup-timers ## Run initial setup (install all packages, files and patches)
+init: ## Bootstrap fresh host (OS upgrade, packages, files, patches, timers)
+init: dnf-upgrade install-all-rpm-packages files install patch start-backup-timers
 
-install: $(INSTALL) ## Check all packages and managed files (except system patches)
+install: $(INSTALL) ## Install all configured packages, extensions, desktop settings, and services
 
-files: $(FILES) ## Check that all managed files are up-to-date
+files: $(FILES) ## Symlink $HOME dotfiles and render system/systemd templates
 
-patch: $(PATCH) ## Check system patches
+patch: $(PATCH) ## Apply OS, GNOME, and hardware-specific system patches
 
-setup: $(SETUP) ## Run setup scripts that require manual input
+setup: $(SETUP) ## Run interactive one-time setup tasks (eCryptfs, U2F, MOK, sensors)
 
-backup: $(BACKUP) ## Backup everything
+backup: $(BACKUP) ## Run all backups (or backup-<home|nebula|system>-<primary|secondary|cloud>)
 
-update: $(UPDATE) ## Update installed software
+update: $(UPDATE) ## Update DNF, Flatpak, Snap, AppImage, plugins, and system firmware
 
-clean: $(CLEAN) ## Do a system cleanup
+clean: $(CLEAN) ## Clean package caches, unused runtimes, Podman images, and journals
 
-check: $(CHECK) ## Perform different checks
+check: $(CHECK) ## Run all security, hardware, system, and package health checks
 
-all: install files patch update clean setup check backup ## install, check, update, patch packages and firmware; check and backup everything
+all: ## Run install, files, patch, update, clean, setup, check, and backup
+all: install files patch update clean setup check backup
 
 help: ## Display this help message
 	@awk -F ':.*## ' ' \
@@ -1745,7 +1937,7 @@ help: ## Display this help message
 		/^##@ / { sec = substr($$0, 5) } \
 		!/^[a-zA-Z0-9_.-]+:([^=].*)?## / { next } \
 		!(sec in help) { secs[++n] = sec } \
-		{ help[sec] = help[sec] sprintf("  \033[36m%-26s\033[0m %s\n", $$1, $$2) } \
+		{ help[sec] = help[sec] sprintf("  \033[36m%-34s\033[0m %s\n", $$1, $$2) } \
 		END { for (i = 1; i <= n; i++) printf "\n\033[1m%s\033[0m\n%s", secs[i], help[secs[i]] }' \
 		$(MAKEFILE_LIST)
 

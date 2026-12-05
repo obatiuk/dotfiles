@@ -2,5 +2,6 @@
   Browser window
 **********************************************************/
 
-/* Add solid border when not in full screen */
-body { border: 1px solid #313742 !important }
+/* Recolor Vivaldi's own 1px Linux window border (light theme --colorBorderSubtle) to the #21252b Arc-Dark shell menu
+   outline instead of adding a second one; Vivaldi already drops it when maximized or fullscreen */
+#browser.linux:not(.native) { border-color: #21252b !important }
