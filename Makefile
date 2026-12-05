@@ -1549,7 +1549,7 @@ clean-dnf: ## Clear cached DNF metadata and packages
 CLEAN += clean-packages
 clean-packages: ## Autoremove unused dependencies and retired Fedora packages
 	@sudo dnf -y autoremove
-	@sudo remove-retired-packages
+	-@sudo remove-retired-packages
 
 CLEAN += clean-journal
 clean-journal: ## Rotate systemd journals and vacuum logs to 500M
